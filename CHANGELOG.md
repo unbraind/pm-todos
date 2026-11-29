@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Dependencies
+
+- Bump the pm-github-workflows group with 2 updates
+
 ## 2026.11.28 - 2026-11-28
 
 ### Dependencies
