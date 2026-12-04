@@ -97,6 +97,55 @@ test("failed npm install receipts expose bounded diagnostics and redact command 
   });
 });
 
+const sampleHalf = 8192;
+
+/** Report synthetic stderr through the same receipt constructor used for subprocess failures. */
+function stderrReceipt(stderr: string) {
+  const state: PackedAcceptanceState = {
+    scenario: "npm-global", phase: "install", selected_scenarios: ["npm-global"],
+    runtimes: { node: process.version }, receipts: [],
+  };
+  const result = { pid: 0, output: [null, "", stderr], stdout: "", stderr, status: 1, signal: null };
+  return new PackedCommandError(state, result, 300000, "npm", ["install"]).report.stderr;
+}
+
+test("stderr sampling discards the issue's clipped errno", () => {
+  const stderr = "x".repeat(8172) + "\nnpm error errno -110\n" + "x".repeat(10000);
+  const receipt = stderrReceipt(stderr);
+  assert.equal(receipt.excerpt, "[redacted]");
+  assert.equal(receipt.excerpt_truncated, true);
+});
+
+test("stderr sampling retains complete lines at exact LF boundaries", () => {
+  const headLine = "npm error code ETIMEDOUT";
+  const tailLine = "npm error syscall connect";
+  const clippedTail = `npm error code EACCES\n${tailLine}`.padEnd(sampleHalf, " ");
+  const headBeforeLf = `\n${headLine}`.padStart(sampleHalf, "x");
+  const headThroughLf = `\n${headLine}\n`.padStart(sampleHalf, "x");
+  const tailAfterLf = tailLine.padEnd(sampleHalf, " ");
+  const middle = "x".repeat(100);
+
+  assert.equal(stderrReceipt(headBeforeLf + "\n" + middle + clippedTail).excerpt, `${headLine}\n${tailLine}`);
+  assert.equal(stderrReceipt(headThroughLf + middle + "\n" + tailAfterLf).excerpt, `${headLine}\n${tailLine}`);
+});
+
+test("stderr sampling retains CRLF lines and discards a clipped tail prefix", () => {
+  const headLine = "npm error errno -110";
+  const tail = "npm error code EACCES\r\nnpm error path private-prefix\r\n".padEnd(sampleHalf, "x");
+  for (const [headEnding, remainder] of [["", "\r\n"], ["\r", "\n"]] as const) {
+    const head = `\r\n${headLine}${headEnding}`.padStart(sampleHalf, "x");
+    const stderr = head + remainder + "x".repeat(100) + tail;
+    assert.equal(stderrReceipt(stderr).excerpt, `${headLine}\nnpm error path [redacted]`);
+  }
+});
+
+test("stderr sampling produces no diagnostic for a clipped line without a newline", () => {
+  const head = "npm error errno -11".padEnd(sampleHalf, " ");
+  const tail = "npm error code EACCES".padEnd(sampleHalf, " ");
+  const stderr = head + "x".repeat(100) + tail;
+  assert.equal(stderrReceipt(stderr).excerpt, "[redacted]");
+});
+
 test("real startup failures retain only allowlisted error codes without private exception context", async t => {
   const { root, state, item } = await fixture(t);
   const denied = join(root, "private-not-executable");
@@ -176,7 +225,7 @@ test("the actual acceptance entrypoint emits incomplete JSON and exits nonzero o
   writeFileSync(loader, "const cp = require('node:child_process'); const { dirname, join } = require('node:path'); const launcher = join(dirname(dirname(process.argv[1])), 'fail-pack.cjs'); const original = cp.spawnSync; cp.spawnSync = (command, args, options) => original(process.execPath, [launcher, ...args], options); require('node:module').syncBuiltinESMExports();\n");
   for (const selection of [[], ["npm-current"]]) {
     const result = spawnSync(process.execPath, ["--require", loader, join(scripts, "accept-packed.ts"), ...selection], { cwd: root, encoding: "utf8", timeout: testTime(15000),
-      env: { NPM_CONFIG_USERCONFIG: devNull, GIT_CEILING_DIRECTORIES: dirname(root) } });
+      env: { NPM_CONFIG_USERCONFIG: devNull, GIT_CEILING_DIRECTORIES: dirname(root), PM_TELEMETRY_DISABLED: "1", PM_SENTRY_DISABLED: "1" } });
     assert.equal(result.status, 1);
     assert.equal(result.stdout, "");
     const report = JSON.parse(result.stderr.trim().split("\n").find(line => line.startsWith("{"))!);

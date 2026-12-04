@@ -1,0 +1,26 @@
+id: pm-todos-packed-sampling-238
+title: Packed diagnostics parse partial lines at stderr sampling boundaries
+description: "Trim fragments from the head and tail of sampled packed-acceptance output before parsing diagnostic fields. Keep complete lines, redaction and the 1 KiB excerpt limit."
+type: Issue
+status: open
+priority: 2
+tags[2]: diagnostics,"gh:unbraind/pm-todos#238"
+created_at: "2026-12-04T19:30:47.614Z"
+updated_at: "2026-12-04T19:35:01.329Z"
+author: codex-sol
+acceptance_criteria: "Add regression cases for the issue reproduction, exact newline alignment, CRLF and a newline-free sample. Prove each fails when the sampler fix is reverted."
+comments[5]{created_at,author,text}:
+  "2026-12-04T19:30:51.230Z",codex-sol,"Confirmed issue #238 against the sampler from #237. Preserve complete lines in the 8 KiB head and tail, using LF and CRLF boundaries without treating sample cuts as line separators. Run only test/packed-diagnostics.test.ts and verify all four regressions against the original sampler."
+  "2026-12-04T19:33:49.845Z",codex-sol,The shared stream sampler now bounds the search within each 8 KiB sample. It uses adjacent LF or CRLF delimiters to retain intact boundary lines and discards split lines before stderr fields or progress are parsed. The redaction rules and 1 KiB excerpt limit are unchanged.
+  "2026-12-04T19:33:51.159Z",codex-sol,"Behavioral revert in a scratch copy restored only scripts/packed-diagnostics.ts from 7a5bf61. The full focused file had 9 passes and 4 failures. The final regression fixtures also failed 4/4 under --test-name-pattern=stderr sampling. The issue emitted errno -11, exact LF and CRLF accepted a spurious EACCES, and newline-free output emitted both false fields."
+  "2026-12-04T19:33:52.492Z",codex-sol,"With the fix, pm test --run --progress passed 13/13 via Node and 13/13 via the Bun launcher using Node. Telemetry and Sentry were disabled for both commands. The package check, test typecheck, docstring gate (171 declarations), and production npm audit passed. Local testing was limited to test/packed-diagnostics.test.ts. Exact-head GitHub CI will run on the PR."
+  "2026-12-04T19:35:01.329Z",codex-sol,"Pack dry-run and release changelog-date and publish-attestation checks passed. Strict tracker health passed with an isolated global PM path. The default local global path raised a pm-github host-version mismatch, and strict health on the isolated path retained advisories for four existing stale and unowned items."
+files[2]{path,scope,note}:
+  scripts/packed-diagnostics.ts,project,Keep complete head and tail lines before parsing
+  test/packed-diagnostics.test.ts,project,Four boundary regressions
+tests[2]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  PM_TELEMETRY_DISABLED=1 PM_SENTRY_DISABLED=1 node --test --test-concurrency=2 test/packed-diagnostics.test.ts,project,codex-sol,"2026-12-04T19:31:49.243Z",local_mutation,fix/packed-diagnostics-sampling-238
+  PM_TELEMETRY_DISABLED=1 PM_SENTRY_DISABLED=1 bun run node --test --test-concurrency=2 test/packed-diagnostics.test.ts,project,codex-sol,"2026-12-04T19:32:19.038Z",local_mutation,fix/packed-diagnostics-sampling-238
+docs[1]{path,scope,note}:
+  CHANGELOG.md,project,Regenerated with the repository generator
+body: ""

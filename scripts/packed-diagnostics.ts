@@ -37,11 +37,22 @@ function summarizePackedCommand(command: string, args: readonly string[]): strin
   return parts.join(" ");
 }
 
-/** Inspect the head and tail to capture diagnostics near either end of a large stream. */
+/** Keep complete lines near either end of a large stream without parsing fragments at the cuts. */
 function samplePackedOutput(text: string): string {
-  return text.length > sampleLimit
-    ? text.slice(0, sampleLimit / 2) + "\n" + text.slice(-sampleLimit / 2)
-    : text;
+  if (text.length <= sampleLimit) return text;
+
+  const half = sampleLimit / 2;
+  const head = text.slice(0, half);
+  const headEnd = text[half] === "\n" || text.startsWith("\r\n", half)
+    ? half
+    : head.lastIndexOf("\n") + 1;
+  const tailOffset = text.length - half;
+  let tail = text.slice(tailOffset);
+  if (text[tailOffset - 1] !== "\n") {
+    const firstNewline = tail.indexOf("\n");
+    tail = firstNewline === -1 ? "" : tail.slice(firstNewline + 1);
+  }
+  return head.slice(0, headEnd) + "\n" + tail;
 }
 
 const errorCodes = new Set([
