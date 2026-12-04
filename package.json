@@ -1,6 +1,6 @@
 {
   "name": "pm-todos",
-  "version": "2026.11.30",
+  "version": "2026.12.4",
   "description": "TODO round-trip extension for pm-cli: markdown, todo.txt, GitHub task lists, and pi coding-agent todo JSON",
   "repository": {
     "type": "git",
