@@ -1,0 +1,42 @@
+id: pm-todos-ci-packed-npm-global
+title: Diagnose packed npm-global install failures in CI Deep
+description: Expose bounded redacted subprocess diagnostics and investigate the npm-global acceptance failure reported by CI Deep.
+type: Issue
+status: open
+priority: 1
+tags[3]: ci,diagnostics,"gh:unbraind/pm-todos#236"
+created_at: "2026-12-04T14:59:30.974Z"
+updated_at: "2026-12-04T15:07:02.102Z"
+author: codex-sol
+comments[5]{created_at,author,text}:
+  "2026-12-04T14:59:34.149Z",codex-sol,Add redacted receipts before replaying the npm-global install in an isolated prefix. Compare the nightly workflow failure with the later status 146 and inspect runner capacity read-only.
+  "2026-12-04T15:00:27.638Z",codex-sol,"CI logs show complete packed acceptance on November 29, November 30, December 1 and December 3 with host 2026.11.24. November 30 through December 3 failed the changelog check. The December 4 Bun/Node 22 job used 2026.11.30 after #234 and returned npm status 146 with signal null. Linux npm 10 forwards a numeric errno, so -110 can produce 146. Host-level read-only snapshots show available blocks and inodes and a writable temporary base on all three runners; the job uses a separate container and scratch prefix."
+  "2026-12-04T15:05:23.145Z",codex-sol,"Node 22.18.0 and npm 10.9.3 installed host 2026.11.30 and passed the isolated npm-global consumer locally. The published package is about 41 MB unpacked, similar to the previous pins. The matrix previously gave the global case a cold cache after npm-current had already fetched the same host. Reuse a matrix-local npm cache and prefer cached data for the global install. Keep a fresh install tree and keep failure fatal. Historical stderr is unavailable, so the precise trigger of status 146 remains unconfirmed and no environment skip was added."
+  "2026-12-04T15:05:24.063Z",codex-sol,"Revert proof: the diagnostic regression failed against the original implementation because command and stderr excerpt were absent. Restoring a per-global-consumer cache and removing the cache preference made the local-registry regression exit 1 with E503. The fixed global install made no registry requests and installed both packages in a disposable prefix."
+  "2026-12-04T15:07:00.187Z",codex-sol,"PM linked tests passed on Node 22.18.0 and npm 10.9.3. The two targeted files passed all 10 tests, and bun run accept:packed npm-global completed its selected matrix with the pinned 2026.11.30 host. The real npm registry fixture also passed on Node 26. Test typechecking and the docstring gate passed."
+files[6]{path,scope}:
+  CHANGELOG.md,project
+  scripts/accept-packed.ts,project
+  scripts/packed-diagnostics.ts,project
+  scripts/packed-npm-install.ts,project
+  test/packed-diagnostics.test.ts,project
+  test/packed-npm-install.test.ts,project
+tests[2]:
+  - command: node --test test/packed-diagnostics.test.ts test/packed-npm-install.test.ts
+    scope: project
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-04T15:05:25.175Z"
+      source_kind: local_mutation
+      source_ref: fix/236-packed-global-ci
+  - command: "bun run accept:packed npm-global"
+    scope: project
+    timeout_seconds: 540
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-04T15:05:26.266Z"
+      source_kind: local_mutation
+      source_ref: fix/236-packed-global-ci
+docs[1]{path,scope}:
+  README.md,project
+body: ""

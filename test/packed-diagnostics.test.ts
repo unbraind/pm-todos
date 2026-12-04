@@ -59,6 +59,44 @@ test("nonzero exit, missing executable and expected refusal share the same fail-
   assert.equal(runPackedCommand(state, process.execPath, ["-e", "process.stdout.write('success')"], root, {}).stdout, "success");
 });
 
+test("failed npm install receipts expose bounded diagnostics and redact command arguments", async t => {
+  const { root, state } = await fixture(t);
+  const home = join(root, "synthetic-home");
+  const registry = "https://synthetic-user:synthetic-password@registry.invalid/synthetic-token";
+  const stderr = [
+    "private fixture content ".repeat(1200),
+    "\u001b[31mnpm error code ETIMEDOUT\u001b[0m",
+    "npm error syscall connect",
+    "npm error errno -110",
+    `npm error network request to ${registry} failed, reason: connect ETIMEDOUT 192.0.2.1:443`,
+    `npm error path ${home}/private-prefix`,
+    ("npm error code ETIMEDOUT\n").repeat(60),
+    `npm error A complete log of this run can be found in: ${home}/private-cache/debug.log`,
+  ].join("\n");
+  assert.throws(() => runPackedCommand(state, process.execPath, [
+    "-e", `process.stderr.write(${JSON.stringify(stderr)}); process.exit(-110);`, "--",
+    "install", "--ignore-scripts", "--global", "--prefix", home, "@unbrained/pm-cli@2026.11.30",
+    registry, "--token=synthetic-token", "--password", "synthetic-password", "private argument",
+  ], root, { HOME: home }), error => {
+    assert.ok(error instanceof PackedCommandError);
+    assert.equal(error.report.status, 146);
+    assert.equal(error.report.signal, null);
+    assert.match(error.report.command, /^node(?:\.exe)? \[redacted\] \[redacted\] -- install --ignore-scripts --global --prefix \[redacted\] @unbrained\/pm-cli@2026\.11\.30/u);
+    assert.match(error.report.stderr.excerpt, /npm error code ETIMEDOUT/u);
+    assert.match(error.report.stderr.excerpt, /npm error syscall connect/u);
+    assert.match(error.report.stderr.excerpt, /npm error errno -110/u);
+    assert.match(error.report.stderr.excerpt, /request to \[redacted\] failed, reason: connect ETIMEDOUT/u);
+    assert.match(error.report.stderr.excerpt, /npm error path \[redacted\]/u);
+    assert.ok(Buffer.byteLength(error.report.stderr.excerpt) <= 1024);
+    assert.equal(error.report.stderr.excerpt_truncated, true);
+    for (const value of [root, home, "private-prefix", "private-cache", "synthetic-user", "synthetic-password",
+      "synthetic-token", "registry.invalid", "192.0.2.1", "private fixture content", "private argument"]) {
+      assert.ok(!error.message.includes(value));
+    }
+    return true;
+  });
+});
+
 test("real startup failures retain only allowlisted error codes without private exception context", async t => {
   const { root, state, item } = await fixture(t);
   const denied = join(root, "private-not-executable");
@@ -127,7 +165,7 @@ test("the actual acceptance entrypoint emits incomplete JSON and exits nonzero o
   const { root } = await fixture(t);
   const scripts = join(root, "scripts");
   mkdirSync(scripts);
-  for (const name of ["accept-packed.ts", "packed-diagnostics.ts", "test-time.ts"]) cpSync(join(import.meta.dirname, "..", "scripts", name), join(scripts, name));
+  for (const name of ["accept-packed.ts", "packed-diagnostics.ts", "packed-npm-install.ts", "test-time.ts"]) cpSync(join(import.meta.dirname, "..", "scripts", name), join(scripts, name));
   cpSync(join(import.meta.dirname, "..", "package.json"), join(root, "package.json"));
   symlinkSync(join(import.meta.dirname, "..", "node_modules"), join(root, "node_modules"), "dir");
   // Fault injection changes only executable selection in this disposable copy.
@@ -149,6 +187,8 @@ test("the actual acceptance entrypoint emits incomplete JSON and exits nonzero o
     assert.equal(report.selected_scenarios.length, selection.length ? 1 : 6);
     assert.equal(report.runtimes.bun, selection.length ? undefined : "11.0.0");
     assert.deepEqual(report.receipts, []);
+    assert.match(report.command, /^npm(?:\.cmd)? pack --ignore-scripts --pack-destination \[redacted\]$/u);
+    assert.equal(report.stderr.excerpt, "[redacted]");
     assert.deepEqual(report.stdout.progress, ["Resolving dependencies"]);
     assert.ok(!result.stderr.includes(root));
     assert.ok(!result.stderr.includes("synthetic-secret"));

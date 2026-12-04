@@ -1,5 +1,6 @@
 import type { SpawnSyncReturns } from "node:child_process";
 import { PackedValidationError, packedFailureReport, packedMatrixReport, runPackedCommand, type PackedAcceptanceState } from "./packed-diagnostics.ts";
+import { packedNpmInstall } from "./packed-npm-install.ts";
 import { createHash } from "node:crypto";
 import { stripTypeScriptTypes } from "node:module";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -61,6 +62,7 @@ const cleanEnvironment: NodeJS.ProcessEnv = {
   npm_config_userconfig: devNull,
   NPM_CONFIG_USERCONFIG: devNull,
   PM_TELEMETRY_DISABLED: "1",
+  PM_SENTRY_DISABLED: "1",
 };
 for (const key of Object.keys(cleanEnvironment)) {
   if (key.toLowerCase() === "npm_config_allow_scripts" || /token|secret|password|credential|api.?key|private.?key|access.?key|^NPM_MEDIA_SERVER$/i.test(key)) delete cleanEnvironment[key];
@@ -144,7 +146,8 @@ try {
     const scenarioRoot = join(temporaryRoot, scenario.name);
     const isolatedConfig = join(scenarioRoot, "xdg-config");
     const isolatedData = join(scenarioRoot, "xdg-data");
-    const isolatedNpmCache = join(scenarioRoot, "npm-cache");
+    const prefix = join(scenarioRoot, "prefix");
+    const npmInstall = packedNpmInstall(temporaryRoot, `${cliPackage}@${scenario.hostVersion}`, tarball, scenario.global ? prefix : undefined);
     const isolatedBunCache = join(scenarioRoot, "bun-cache");
     mkdirSync(scenarioRoot);
     mkdirSync(isolatedConfig);
@@ -157,20 +160,20 @@ try {
       PM_GLOBAL_PATH: join(scenarioRoot, "global-pm"),
       XDG_CONFIG_HOME: isolatedConfig,
       XDG_DATA_HOME: isolatedData,
-      npm_config_cache: isolatedNpmCache,
+      npm_config_cache: scenario.manager === "npm" ? npmInstall.cache : join(scenarioRoot, "npm-cache"),
       BUN_INSTALL_CACHE_DIR: isolatedBunCache,
-      BUN_INSTALL: join(scenarioRoot, "prefix"),
+      BUN_INSTALL: prefix,
       // Bun exposes independent global package/bin destinations; pin both so
       // the consumer fixture never assumes they follow its install prefix.
       BUN_INSTALL_GLOBAL_DIR: join(scenarioRoot, "prefix", "install", "global"),
       BUN_INSTALL_BIN: join(scenarioRoot, "prefix", "bin"),
-      PM_ACCEPT_PREFIX: join(scenarioRoot, "prefix"),
+      PM_ACCEPT_PREFIX: prefix,
       GIT_CEILING_DIRECTORIES: temporaryRoot,
     };
     if (scenario.manager === "npm") {
       run(npmCommand, ["init", "-y"], scenarioRoot, scenarioEnvironment);
       diagnostics.phase = "install";
-      run(npmCommand, ["install", "--ignore-scripts", ...(scenario.global ? ["--global", "--prefix", scenarioEnvironment.PM_ACCEPT_PREFIX!] : []), `${cliPackage}@${scenario.hostVersion}`, tarball], scenarioRoot, scenarioEnvironment);
+      run(npmCommand, npmInstall.args, scenarioRoot, scenarioEnvironment);
     } else {
       const bunConfig = join(scenarioRoot, "accept-bunfig.toml");
       writeFileSync(bunConfig, `[install]\nglobalDir = ${JSON.stringify(scenarioEnvironment.BUN_INSTALL_GLOBAL_DIR)}\nglobalBinDir = ${JSON.stringify(scenarioEnvironment.BUN_INSTALL_BIN)}\n`);
