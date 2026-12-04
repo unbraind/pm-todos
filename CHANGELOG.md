@@ -1,10 +1,11 @@
 # Changelog
 
-## Unreleased
+## 2026.12.4 - 2026-12-04
 
 ### Dependencies
 
-- Bump the pm-toolchain group with 3 updates
+- Bump @unbrained/pm-cli ([#234](https://github.com/unbraind/pm-todos/pull/234))
+- Bump the pm-toolchain group with 3 updates ([#233](https://github.com/unbraind/pm-todos/pull/233))
 
 ## 2026.11.30 - 2026-12-01
 
