@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Packed diagnostics parse partial lines at stderr sampling boundaries ([pm-todos-packed-sampling-238](https://github.com/unbraind/pm-todos/blob/main/.agents/pm/issues/pm-todos-packed-sampling-238.toon))
+
+### Dependencies
+
+- Bump the pm-toolchain group with 2 updates ([#240](https://github.com/unbraind/pm-todos/pull/240))
+
 ## 2026.12.4 - 2026-12-04
 
 ### Dependencies
