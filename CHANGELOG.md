@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026.12.8 - 2026-12-08
+
+### Dependencies
+
+- Bump the pm-github-workflows group across 1 directory with 2 updates ([#227](https://github.com/unbraind/pm-todos/pull/227))
+- Bump the codeql-action group across 1 directory with 2 updates ([#221](https://github.com/unbraind/pm-todos/pull/221))
+
 ## 2026.12.7 - 2026-12-07
 
 ### Dependencies
