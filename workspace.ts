@@ -22,3 +22,9 @@ export function todoExtensionFieldNames(core: Pick<TodoWorkspaceSdk, "getActiveE
 export function withTodoWorkspace<T>(core: Pick<TodoWorkspaceSdk, "runWithActiveExtensions">, pmRoot: string, run: () => Promise<T>): Promise<T> {
   return core.runWithActiveExtensions({ path: pmRoot }, run);
 }
+
+/** Validate the author and optional dry-run switch shared by native editing commands. */
+export function validTodoApplyOptions(options: { readonly author: unknown; readonly dryRun?: unknown }): boolean {
+  return typeof options.author === "string" && Boolean(options.author.trim()) && options.author.length <= 160 &&
+    (options.dryRun === undefined || typeof options.dryRun === "boolean");
+}

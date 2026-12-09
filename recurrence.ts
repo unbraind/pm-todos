@@ -287,10 +287,13 @@ async function execute(pmRoot: string, value: unknown, options?: TodoRecurrenceA
         const proposal = await propose(pmRoot, input, source, settings, registry);
         return "preview" in proposal ? await existing(pmRoot, proposal, settings, source) ?? proposal.preview : proposal;
       }
-      let result = refuse("write_failed", "Inspect tracker health and ownership, then preview current state before retrying.");
+      const fallback = refuse("write_failed", "Inspect tracker health and ownership, then preview current state before retrying.");
+      let receipt = fallback;
       await options.onTransition?.("before_lock");
       await mutateItem({ pmRoot, settings, id, op: "update", author: options.author, skipNoop: true, extensionFieldNames: todoExtensionFieldNames({ getActiveExtensionRegistrations }),
         async mutate(document) {
+          // The SDK invokes this callback under the source lock. Publish its final receipt once.
+          let result = fallback;
           let proposal: Proposal | undefined;
           let published: "created" | "rescheduled" | undefined;
           try {
@@ -328,10 +331,11 @@ async function execute(pmRoot: string, value: unknown, options?: TodoRecurrenceA
               result = await storedReceipt(pmRoot, proposal, settings, document, published ?? "preview", published === "created" ? 1 : 0, published === "rescheduled" ? 1 : 0);
               if (!previous.ok && result.ok && !published) result = { ...result, ok: false, action: "skipped", code: previous.code, remedy: previous.remedy };
             }
+            receipt = result;
           }
         },
       });
-      return result;
+      return receipt;
     });
   } catch { return refuse("write_failed", "Inspect tracker history, claims and locks; enable pm-todos, then preview current state before retrying. An interrupted publication is recognized from live SDK reads."); }
 }

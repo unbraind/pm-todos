@@ -1,5 +1,6 @@
 /** Seed an interrupted rollback through an installed artifact's public SDK, never a copied planner. */
 import assert from "node:assert/strict";
+import { locatePackedItem } from "./packed-native-item.ts";
 import { closeSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -31,8 +32,7 @@ async function state(): Promise<string> {
   const settings = await core.readSettings(pmRoot);
   const documents = [];
   for (const id of ids) {
-    const located = await core.locateItem(pmRoot, id, settings.id_prefix, settings.item_format, core.resolveItemTypeRegistry(settings, core.getActiveExtensionRegistrations()).type_to_folder);
-    assert.ok(located);
+    const located = await locatePackedItem(core, pmRoot, id, settings);
     const { document } = await core.readLocatedItem(located, { schema: settings.schema, extensionFieldNames });
     documents.push({ document: core.canonicalDocument(document, { schema: settings.schema, extensionFieldNames }), history: await core.readHistoryEntries(core.getHistoryPath(pmRoot, id), id) });
   }

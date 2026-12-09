@@ -1,3 +1,4 @@
+import { roundTripItems, sortingItems } from "./support/items.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -72,10 +73,7 @@ test("parseJsonl skips blank lines", () => {
 });
 
 test("parseJsonl round-trips populated fields through serializeJsonl", () => {
-  const items = [
-    { id: "pm-1", title: "Task A", status: "open", priority: 0, tags: ["proj"], deadline: "2026-07-01T00:00:00.000Z" },
-    { id: "pm-2", title: "Task B", status: "closed", priority: 2, tags: [] },
-  ];
+  const items = roundTripItems();
   const txt = serializeJsonl(items);
   const parsed = parseJsonl(txt);
   assert.equal(parsed.length, 2);
@@ -321,11 +319,7 @@ test("validateTodoFile treats checkbox as the markdown grammar", () => {
 // --reverse: applyExportOrder composes with --sort / preserves native order
 // ---------------------------------------------------------------------------
 
-const orderSample = [
-  { id: "pm-1", title: "Banana", status: "open", priority: 2, deadline: "2026-05-01" },
-  { id: "pm-2", title: "apple", status: "open", priority: 0, deadline: "2026-07-01" },
-  { id: "pm-3", title: "Cherry", status: "open", deadline: "2026-06-01" }, // no priority
-];
+const orderSample = sortingItems();
 
 test("applyExportOrder without sort/reverse preserves the observable input order", () => {
   const out = applyExportOrder(orderSample, undefined, undefined);

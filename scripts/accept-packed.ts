@@ -44,6 +44,13 @@ interface AcceptanceReceipt {
 }
 
 const repoRoot = resolve(import.meta.dirname, "..");
+
+/** Install a fixture next to the packed extension, letting the consumer host resolve its SDK. */
+function installPackedDriver(directory: string, name: string, outputName = name): void {
+  const source = readFileSync(join(repoRoot, "scripts", name + ".ts"), "utf8");
+  const javascript = stripTypeScriptTypes(source).replace(/"\.\/(source-recovery-fixture|packed-native-item)\.ts"/g, '"./$1.js"');
+  writeFileSync(join(directory, outputName + ".js"), javascript);
+}
 const packageJson = JSON.parse(readFileSync(resolve(repoRoot, "package.json"), "utf8")) as PackageContract;
 const cliPackage = "@unbrained/pm-cli";
 const developmentVersion = packageJson.devDependencies[cliPackage];
@@ -238,7 +245,8 @@ try {
     const prefixDriverDirectory = join(scenarioEnvironment.PM_PATH!, "extensions", "pm-todos", ".accept-hierarchy");
     mkdirSync(prefixDriverDirectory);
     const prefixDriver = join(prefixDriverDirectory, "prefix.js");
-    writeFileSync(prefixDriver, stripTypeScriptTypes(readFileSync(join(repoRoot, "scripts", "accept-hierarchy-prefix.ts"), "utf8")));
+    installPackedDriver(prefixDriverDirectory, "accept-hierarchy-prefix", "prefix");
+    installPackedDriver(prefixDriverDirectory, "packed-native-item");
     const prefixFile = join(scenarioRoot, "prefix.md"), prefixSession = join(scenarioRoot, "prefix.json");
     const prefixDriverArgs = [prefixDriver, scenarioEnvironment.PM_PATH!, prefixFile, prefixSession];
     diagnostics.phase = "fixture:hierarchy-seed";
@@ -311,10 +319,8 @@ try {
     // package manager's global storage layout. Its public loader supplies the SDK.
     const packageDirectory = join(scenarioEnvironment.PM_PATH!, "extensions", "pm-todos");
     const driverDirectory = join(packageDirectory, ".accept-recovery"); mkdirSync(driverDirectory);
-    for (const name of ["interrupt-packed-source", "source-recovery-fixture"]) {
-      const source = readFileSync(join(repoRoot, "scripts", name + ".ts"), "utf8");
-      const javascript = stripTypeScriptTypes(source).replace('"./source-recovery-fixture.ts"', '"./source-recovery-fixture.js"');
-      writeFileSync(join(driverDirectory, name + ".js"), javascript);
+    for (const name of ["interrupt-packed-source", "source-recovery-fixture", "packed-native-item"]) {
+      installPackedDriver(driverDirectory, name);
     }
     diagnostics.phase = "fixture:source-interrupt";
     run(process.execPath, [join(driverDirectory, "interrupt-packed-source.js"), scenarioEnvironment.PM_PATH!, recoveryManifest, recoveryDirectory], scenarioRoot, scenarioEnvironment);

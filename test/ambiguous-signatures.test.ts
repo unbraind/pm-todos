@@ -2,12 +2,12 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import test, { after } from "node:test";
 import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
 import extension, { COMPLETE_LIST_COMMAND_ARGUMENTS } from "../index.ts";
+import { cliWorkspace } from "./support/workspaces.ts";
 import { packExtension } from "./packed-fixture.ts";
 
 /** Capture every tracker file's relative name and bytes, including audit history. */
@@ -24,12 +24,7 @@ function snapshot(directory: string): Record<string, string> {
 
 /** Install the built artifact and isolate public CLI and source-handler calls. */
 function workspace() {
-  const root = mkdtempSync(join(tmpdir(), "pm-todos-signatures-"));
-  const tracker = join(root, "tracker");
-  const home = join(root, "home");
-  mkdirSync(home);
-  const env = { ...process.env, HOME: home, PM_GLOBAL_PATH: join(root, "global"), PM_TELEMETRY_DISABLED: "1", XDG_CONFIG_HOME: join(root, "config"), XDG_DATA_HOME: join(root, "data") };
-  const pmBin = join(process.cwd(), "node_modules", ".bin", "pm");
+  const { root, tracker, pmBin, env } = cliWorkspace("pm-todos-signatures-", "short");
   /** Capture refusal status and diagnostics without swallowing process failures. */
   const run = (args: string[]) => {
     const result = spawnSync(pmBin, args, { cwd: root, env, encoding: "utf8" });
@@ -66,6 +61,56 @@ const originalPath = process.env.PATH;
 process.env.PATH = `${join(process.cwd(), "node_modules", ".bin")}${delimiter}${originalPath ?? ""}`;
 after(() => { process.env.PATH = originalPath; });
 
+/** Seed one or more matching items using the public command. */
+function createTasks(ws: ReturnType<typeof workspace>, titles: string[]): string[] {
+  return titles.map(title => {
+    const created = ws.pm(["create", "--title", title]);
+    assert.equal(created.status, 0, created.stderr);
+    return (JSON.parse(created.stdout) as { id: string }).id;
+  });
+}
+
+/** Read the CLI's cache-populated tracker and original input before attempting a refusal. */
+function beforeImport(ws: ReturnType<typeof workspace>, input: string) {
+  assert.equal(ws.pm([...COMPLETE_LIST_COMMAND_ARGUMENTS]).status, 0);
+  return { tracker: snapshot(ws.tracker), file: readFileSync(input) };
+}
+
+/** A refused import must leave the entire input and native tracker untouched. */
+function assertImportUnchanged(ws: ReturnType<typeof workspace>, input: string, before: ReturnType<typeof beforeImport>): void {
+  assert.deepEqual(readFileSync(input), before.file);
+  assert.deepEqual(snapshot(ws.tracker), before.tracker);
+}
+
+/** Exercise both public import routes, enabling upsert only where it is opt-in. */
+function tryImport(ws: ReturnType<typeof workspace>, command: string, input: string, options: string[], dryRun = false) {
+  return ws.pm(["todos", command, input, ...options, ...(command === "import" ? ["--upsert"] : []), ...(dryRun ? ["--dry-run"] : [])]);
+}
+
+/** Use the same real SDK harness and capability set for the importer checks. */
+function importHarness() {
+  return createExtensionTestHarness(extension, { name: "pm-todos", capabilities: ["commands", "schema", "importers", "preflight"] });
+}
+
+/** Capture every import/sync mode before checking its refusal and side effects. */
+function* refusedImportModes(ws: ReturnType<typeof workspace>, input: string, options: string[]) {
+  for (const command of ["sync", "import"]) {
+    for (const dryRun of [false, true]) {
+      const result = tryImport(ws, command, input, options, dryRun);
+      assert.equal(result.status, 2, result.stderr);
+      yield result.stderr;
+    }
+  }
+}
+
+/** The real SDK importer must also refuse without mutating tracker bytes. */
+async function assertHarnessRefusal(ws: ReturnType<typeof workspace>, input: string, shape: { format: string; mapping: string }, before: ReturnType<typeof beforeImport>, message: RegExp, dryRun?: true): Promise<void> {
+  const harness = await importHarness();
+  const options = { format: shape.format, todotxtMapping: shape.mapping, upsert: true, ...(dryRun ? { dryRun } : {}) };
+  await assert.rejects(ws.inFixture(() => harness.runImporter({ importer: "todos", args: [input], options, pmRoot: ws.tracker })), message);
+  assert.deepEqual(snapshot(ws.tracker), before.tracker);
+}
+
 const formats = [
   { format: "todotxt", mapping: "tags", name: "todo.txt", rows: ["Task +one", "Task @two"], unique: "Unique +safe" },
   { format: "todotxt", mapping: "fidelity", name: "todo.txt", rows: ["Task +one", "Task @two"], unique: "Unique +safe" },
@@ -79,28 +124,18 @@ for (const shape of formats) {
       const input = join(ws.root, shape.name);
       // A safe row first proves refusal precedes even unrelated mutations.
       writeFileSync(input, `${shape.unique}\n${shape.rows.join("\n")}\n`);
-      // Prime host-owned derived read caches before comparing all tracker bytes.
-      assert.equal(ws.pm([...COMPLETE_LIST_COMMAND_ARGUMENTS]).status, 0);
-      const before = snapshot(ws.tracker);
-      const bytes = readFileSync(input);
+      const before = beforeImport(ws, input);
       const options = ["--format", shape.format, "--todotxt-mapping", shape.mapping];
-      for (const command of ["sync", "import"]) {
-        for (const dryRun of [false, true]) {
-          const result = ws.pm(["todos", command, input, ...options, ...(command === "import" ? ["--upsert"] : []), ...(dryRun ? ["--dry-run"] : [])]);
-          assert.equal(result.status, 2, result.stderr);
-          assert.match(result.stderr, /Ambiguous TODO rows/);
-          assert.ok(result.stderr.includes(`${shape.name}:2`));
-          assert.ok(result.stderr.includes(`${shape.name}:3`));
-          assert.match(result.stderr, /distinct titles or embedded pm-id comments/);
-          assert.deepEqual(readFileSync(input), bytes);
-          assert.deepEqual(snapshot(ws.tracker), before);
-        }
+      for (const stderr of refusedImportModes(ws, input, options)) {
+        assert.match(stderr, /Ambiguous TODO rows/);
+        assert.ok(stderr.includes(`${shape.name}:2`));
+        assert.ok(stderr.includes(`${shape.name}:3`));
+        assert.match(stderr, /distinct titles or embedded pm-id comments/);
+        assertImportUnchanged(ws, input, before);
       }
       // Cover the same command/importer implementation through the public
       // harness with real CLI persistence, never substituted SDK operations.
-      const harness = await createExtensionTestHarness(extension, { name: "pm-todos", capabilities: ["commands", "schema", "importers", "preflight"] });
-      await assert.rejects(ws.inFixture(() => harness.runImporter({ importer: "todos", args: [input], options: { format: shape.format, todotxtMapping: shape.mapping, upsert: true }, pmRoot: ws.tracker })), /Ambiguous TODO rows/);
-      assert.deepEqual(snapshot(ws.tracker), before);
+      await assertHarnessRefusal(ws, input, shape, before, /Ambiguous TODO rows/);
     } finally {
       rmSync(ws.root, { recursive: true, force: true });
     }
@@ -109,32 +144,17 @@ for (const shape of formats) {
   test(`existing ambiguity refuses without writes (${shape.format}/${shape.mapping})`, async () => {
     const ws = workspace();
     try {
-      const ids: string[] = [];
-      for (const title of ["Task", "TASK"]) {
-        const created = ws.pm(["create", "--title", title]);
-        assert.equal(created.status, 0, created.stderr);
-        ids.push((JSON.parse(created.stdout) as { id: string }).id);
-      }
+      const ids = createTasks(ws, ["Task", "TASK"]);
       const input = join(ws.root, shape.name);
       writeFileSync(input, `${shape.unique}\n${shape.rows[0]}\n`);
-      // Prime host-owned derived read caches before comparing all tracker bytes.
-      assert.equal(ws.pm([...COMPLETE_LIST_COMMAND_ARGUMENTS]).status, 0);
-      const before = snapshot(ws.tracker);
-      const bytes = readFileSync(input);
-      for (const command of ["sync", "import"]) {
-        for (const dryRun of [false, true]) {
-          const result = ws.pm(["todos", command, input, "--format", shape.format, "--todotxt-mapping", shape.mapping, ...(command === "import" ? ["--upsert"] : []), ...(dryRun ? ["--dry-run"] : [])]);
-          assert.equal(result.status, 2, result.stderr);
-          assert.match(result.stderr, /matches multiple existing items/);
-          assert.ok(result.stderr.includes(`${shape.name}:2`));
-          for (const id of ids) assert.ok(result.stderr.includes(id));
-          assert.deepEqual(readFileSync(input), bytes);
-          assert.deepEqual(snapshot(ws.tracker), before);
-        }
+      const before = beforeImport(ws, input);
+      for (const stderr of refusedImportModes(ws, input, ["--format", shape.format, "--todotxt-mapping", shape.mapping])) {
+        assert.match(stderr, /matches multiple existing items/);
+        assert.ok(stderr.includes(`${shape.name}:2`));
+        for (const id of ids) assert.ok(stderr.includes(id));
+        assertImportUnchanged(ws, input, before);
       }
-      const harness = await createExtensionTestHarness(extension, { name: "pm-todos", capabilities: ["commands", "schema", "importers", "preflight"] });
-      await assert.rejects(ws.inFixture(() => harness.runImporter({ importer: "todos", args: [input], options: { format: shape.format, todotxtMapping: shape.mapping, upsert: true, dryRun: true }, pmRoot: ws.tracker })), /matches multiple existing items/);
-      assert.deepEqual(snapshot(ws.tracker), before);
+      await assertHarnessRefusal(ws, input, shape, before, /matches multiple existing items/, true);
     } finally {
       rmSync(ws.root, { recursive: true, force: true });
     }
@@ -146,14 +166,14 @@ for (const shape of formats) {
       const input = join(ws.root, shape.name);
       writeFileSync(input, `${shape.unique}\n${shape.rows[0]}\n`);
       for (const command of ["import", "import", "sync"]) {
-        const result = ws.pm(["todos", command, input, "--format", shape.format, "--todotxt-mapping", shape.mapping, ...(command === "import" ? ["--upsert"] : [])]);
+        const result = tryImport(ws, command, input, ["--format", shape.format, "--todotxt-mapping", shape.mapping]);
         assert.equal(result.status, 0, result.stderr);
         const receipt = JSON.parse(result.stdout) as { imported: number; updated: number; skipped: number };
         assert.equal(receipt.skipped, 0);
         assert.equal(receipt.imported + receipt.updated, 2);
         if (command === "sync") assert.equal(receipt.updated, 2);
       }
-      const harness = await createExtensionTestHarness(extension, { name: "pm-todos", capabilities: ["commands", "schema", "importers", "preflight"] });
+      const harness = await importHarness();
       const result = await ws.inFixture(() => harness.runImporter({ importer: "todos", args: [input], options: { format: shape.format, todotxtMapping: shape.mapping, upsert: true }, pmRoot: ws.tracker }));
       assert.equal((result.result as { updated: number }).updated, 2);
     } finally {
@@ -172,7 +192,7 @@ test("upsert checks collisions across files before creating earlier rows", async
     writeFileSync(second, "- [ ] task\n");
     assert.equal(ws.pm([...COMPLETE_LIST_COMMAND_ARGUMENTS]).status, 0);
     const before = snapshot(ws.tracker);
-    const harness = await createExtensionTestHarness(extension, { name: "pm-todos", capabilities: ["commands", "schema", "importers", "preflight"] });
+    const harness = await importHarness();
     process.chdir(ws.root);
     await assert.rejects(ws.inFixture(() => harness.runImporter({ importer: "todos", options: { glob: "*.md", upsert: true }, pmRoot: ws.tracker })), /first.md:2 and .*second.md:1/);
     assert.deepEqual(snapshot(ws.tracker), before);
@@ -187,18 +207,13 @@ test("upsert checks collisions across files before creating earlier rows", async
 test("embedded pm ids update equal titles exactly and never fall back from a missing id", async () => {
   const ws = workspace();
   try {
-    const ids: string[] = [];
-    for (let i = 0; i < 2; i++) {
-      const created = ws.pm(["create", "--title", "Task"]);
-      assert.equal(created.status, 0, created.stderr);
-      ids.push((JSON.parse(created.stdout) as { id: string }).id);
-    }
+    const ids = createTasks(ws, ["Task", "Task"]);
     const input = join(ws.root, "TODO.md");
     writeFileSync(input, `- [ ] Task <!-- ${ids[0]} -->\n- [ ] Task <!-- ${ids[1]} -->\n`);
     const sync = ws.pm(["todos", "sync", input]);
     assert.equal(sync.status, 0, sync.stderr);
     assert.equal((JSON.parse(sync.stdout) as { updated: number }).updated, 2);
-    const harness = await createExtensionTestHarness(extension, { name: "pm-todos", capabilities: ["commands", "schema", "importers", "preflight"] });
+    const harness = await importHarness();
     writeFileSync(input, "- [ ] Task <!-- pm-missing -->\n");
     const result = await ws.inFixture(() => harness.runImporter({ importer: "todos", args: [input], options: { upsert: true }, pmRoot: ws.tracker }));
     assert.equal((result.result as { imported: number; updated: number }).imported, 1);
@@ -221,15 +236,12 @@ test("rows resolving to one existing item refuse before sync or upsert writes", 
       [`- [ ] Renamed elsewhere <!-- ${id} -->`, "- [ ] Shared target"],
     ]) {
       writeFileSync(input, `- [ ] Unique\n${rows.join("\n")}\n`);
-      assert.equal(ws.pm([...COMPLETE_LIST_COMMAND_ARGUMENTS]).status, 0);
-      const before = snapshot(ws.tracker);
-      const bytes = readFileSync(input);
+      const before = beforeImport(ws, input);
       for (const command of ["sync", "import"]) {
-        const result = ws.pm(["todos", command, input, "--format", "markdown", ...(command === "import" ? ["--upsert"] : [])]);
+        const result = tryImport(ws, command, input, ["--format", "markdown"]);
         assert.equal(result.status, 2, result.stderr);
         assert.match(result.stderr, new RegExp(`TODO\\.md:2 and \\S*TODO\\.md:3 resolve to the same item ${id}`));
-        assert.deepEqual(readFileSync(input), bytes);
-        assert.deepEqual(snapshot(ws.tracker), before);
+        assertImportUnchanged(ws, input, before);
       }
     }
   } finally {

@@ -1,0 +1,71 @@
+id: pm-todos-64e5
+title: Adopt the canonical fleet ESLint and duplication gates
+description: ""
+type: Issue
+status: open
+priority: 2
+tags[1]: "gh:unbraind/pm-todos#247"
+created_at: "2026-12-09T04:51:08.937Z"
+updated_at: "2026-12-09T05:26:58.948Z"
+author: codex-agent
+comments[6]{created_at,author,text}:
+  "2026-12-09T04:51:21.958Z",codex-agent,Use the canonical pm-ops launchers and baseline both gates before refactoring. The pinned pm-ops 2026.11.27 exports both entry points. Existing CI release steps will inherit the new gates.
+  "2026-12-09T04:52:06.615Z",codex-agent,"Baseline with canonical peers installed and zero duplication threshold: ESLint reports 21 errors and 0 warnings; jscpd reports 42 clone pairs and 257 duplicated lines out of 17,049 across 75 sources. Extract common behavior and keep existing behavior tests intact."
+  "2026-12-09T04:59:56.903Z",codex-agent,"Revert proof in an isolated copy: with both launchers still installed, restoring the original authored corpus reproduced 21 ESLint errors and 42 duplicate pairs. Removing only the two release:check steps made the wiring test fail with release check must run lint; restoring the steps made it pass. The refactored tree has 0 lint findings and 0 clone pairs without exclusions or disables. Initial focused run: 153 passed, 0 skipped or failed."
+  "2026-12-09T05:01:55.970Z",codex-agent,Both gates pass at the Node 22.18.0 floor and via Bun script invocation. The linked lint run passed through the pinned pm runner. The production audit is clean. The existing dev-only tar findings through the pinned pm CLI are outside this gate adoption; existing Dependabot PR #245 moves that tar version from 7.5.23 to 8.0.4. No existing lock entry was changed by adding the four gate peers.
+  "2026-12-09T05:19:02.166Z",codex-agent,"Full-depth npm run coverage reached the 20-minute budget before writing a complete report. The hierarchy round-trip model completed all 500 cases. Using the specified fallback: run each of the 16 modified test files by name at quick depth and defer the rest to CI. Existing 97% lines, 93% branches and 98% functions thresholds remain unchanged."
+  "2026-12-09T05:26:55.049Z",codex-agent,"Fallback completed on Node 26.13.0: all 16 modified test files passed, 336 tests with zero failures, cancellations or skips. The full-depth run ended at the mandated timeout with 413 passes and 9 cancellations; its partial coverage numbers do not certify the gate. npm run typecheck, docstrings, canonical reader acceptance and the production audit passed. Both canonical gates passed on Node 22.18.0 and 26.13.0, and through Bun script invocation. No coverage thresholds were changed."
+files[38]{path,scope}:
+  docs/ci-tiers.md,project
+  hierarchy.ts,project
+  index.ts,project
+  package-lock.json,project
+  package.json,project
+  recurrence.ts,project
+  scripts/accept-hierarchy-prefix.ts,project
+  scripts/accept-packed.ts,project
+  scripts/compare-sdk-sessions.ts,project
+  scripts/docstring-gate.ts,project
+  scripts/duplication-gate.ts,project
+  scripts/interrupt-packed-source.ts,project
+  scripts/lint.ts,project
+  scripts/main-invocation.ts,project
+  scripts/packed-native-item.ts,project
+  scripts/validate-hierarchy.ts,project
+  scripts/validate-source-sessions.ts,project
+  scripts/validation-git.ts,project
+  source-sessions.ts,project
+  test/ambiguous-signatures.test.ts,project
+  test/coverage-commands.test.ts,project
+  test/enhance.test.ts,project
+  test/extension-workspace.test.ts,project
+  test/formats.test.ts,project
+  test/hierarchy.test.ts,project
+  test/import-close-reason.test.ts,project
+  test/recurrence.test.ts,project
+  test/release-workflow.test.ts,project
+  test/sdk-session-adoption.test.ts,project
+  test/sdk-status-host.test.ts,project
+  test/sessions.test.ts,project
+  test/source-recovery.test.ts,project
+  test/source-sessions.test.ts,project
+  test/support/items.ts,project
+  test/support/workspaces.ts,project
+  test/todotxt-fidelity.test.ts,project
+  test/verify-release-publish-attestation.test.ts,project
+  workspace.ts,project
+tests[7]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  npm run lint,project,codex-agent,"2026-12-09T04:59:54.980Z",local_mutation,quality/lint-duplication-gates-247
+  npm run duplication,project,codex-agent,"2026-12-09T04:59:54.980Z",local_mutation,quality/lint-duplication-gates-247
+  npm run typecheck,project,codex-agent,"2026-12-09T04:59:54.980Z",local_mutation,quality/lint-duplication-gates-247
+  npm run coverage,project,codex-agent,"2026-12-09T04:59:54.980Z",local_mutation,quality/lint-duplication-gates-247
+  "npm run changelog:check",project,codex-agent,"2026-12-09T04:59:54.980Z",local_mutation,quality/lint-duplication-gates-247
+  node --test --test-concurrency=2 test/release-workflow.test.ts test/enhance.test.ts test/formats.test.ts test/verify-release-publish-attestation.test.ts test/docstring-gate.test.ts,project,codex-agent,"2026-12-09T04:59:54.980Z",local_mutation,quality/lint-duplication-gates-247
+  PM_TEST_DEPTH=quick node --test --test-concurrency=2 test/ambiguous-signatures.test.ts test/coverage-commands.test.ts test/enhance.test.ts test/extension-workspace.test.ts test/formats.test.ts test/hierarchy.test.ts test/import-close-reason.test.ts test/recurrence.test.ts test/release-workflow.test.ts test/sdk-session-adoption.test.ts test/sdk-status-host.test.ts test/sessions.test.ts test/source-recovery.test.ts test/source-sessions.test.ts test/todotxt-fidelity.test.ts test/verify-release-publish-attestation.test.ts,project,codex-agent,"2026-12-09T05:18:57.225Z",local_mutation,quality/lint-duplication-gates-247
+docs[3]{path,scope,note}:
+  .github/workflows/ci-deep.yml,project,Existing npm and Bun release-gate callers inherit both checks
+  .github/workflows/ci.yml,project,Existing quick release-gate caller inherits lint and duplication
+  docs/ci-tiers.md,project,Release tiers and canonical gate scope
+github_number: 247
+github_url: "https://github.com/unbraind/pm-todos/issues/247"
+body: ""

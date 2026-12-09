@@ -1,4 +1,4 @@
-import { todoExtensionFieldNames, withTodoWorkspace, type TodoWorkspaceSdk } from "./workspace.ts";
+import { todoExtensionFieldNames, validTodoApplyOptions, withTodoWorkspace, type TodoWorkspaceSdk } from "./workspace.ts";
 /** Reviewed Markdown indentation interpreted through native relationship APIs. */
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
@@ -269,7 +269,7 @@ export async function applyTodoHierarchy(pmRoot: string, session: unknown, text:
   try {
     const parsed = request({ action: "apply", session, text });
     if (parsed.action !== "apply") throw new Error("unreachable");
-    if (typeof options.author !== "string" || !options.author.trim() || options.author.length > 160 || (options.dryRun !== undefined && typeof options.dryRun !== "boolean")) refuse("invalid_input", "Supply a nonempty author of at most 160 characters and an optional boolean dryRun.");
+    if (!validTodoApplyOptions(options)) refuse("invalid_input", "Supply a nonempty author of at most 160 characters and an optional boolean dryRun.");
     const core = sdk(options.sdk);
     return await withTodoWorkspace(core, pmRoot, async () => {
       const settings = await core.readSettings(pmRoot), registry = core.resolveRuntimeStatusRegistry(settings.schema);

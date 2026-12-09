@@ -25,6 +25,8 @@
     "test": "npm run build && npm run build:test && node --test test/*.test.ts",
     "prepack": "npm run build",
     "typecheck": "tsc --noEmit",
+    "lint": "node scripts/lint.ts",
+    "duplication": "node scripts/duplication-gate.ts",
     "check": "npm run typecheck",
     "docstring": "node scripts/docstring-gate.ts",
     "audit:prod": "node --input-type=module -e \"import { spawnSync } from 'node:child_process'; import { devNull } from 'node:os'; const env = { ...process.env, npm_config_userconfig: devNull, NPM_CONFIG_USERCONFIG: devNull }; for (const key of Object.keys(env)) if (key.toLowerCase() === 'npm_config_allow_scripts') delete env[key]; const win = process.platform === 'win32'; const r = spawnSync(win ? 'npm.cmd' : 'npm', ['audit', '--omit=dev', '--ignore-scripts'], { stdio: 'inherit', env, shell: win }); process.exit(r.status ?? 1);\"",
@@ -34,7 +36,7 @@
     "changelog": "pm-changelog --dependency-updates --pm-root .agents/pm --pm-arg=--output-budget --pm-arg=unbounded --pm-arg=--output-limit --pm-arg=unbounded --mode prepend --output CHANGELOG.md --release-version-from-package --date-from-version --since-previous-tag --until-release-tag --item-url-base https://github.com/unbraind/pm-todos/blob/main/.agents/pm --respect-item-release --pm-bin ./node_modules/.bin/pm --include-empty",
     "changelog:full": "pm-changelog --dependency-updates --pm-root .agents/pm --pm-arg=--output-budget --pm-arg=unbounded --pm-arg=--output-limit --pm-arg=unbounded --mode replace --output CHANGELOG.md --all-release-tags --include-empty --release-version-from-package --date-from-version --item-url-base https://github.com/unbraind/pm-todos/blob/main/.agents/pm --respect-item-release --pm-bin ./node_modules/.bin/pm",
     "changelog:check": "pm-changelog --dependency-updates --pm-root .agents/pm --pm-arg=--output-budget --pm-arg=unbounded --pm-arg=--output-limit --pm-arg=unbounded --mode replace --output CHANGELOG.md --all-release-tags --include-empty --release-version-from-package --date-from-version --item-url-base https://github.com/unbraind/pm-todos/blob/main/.agents/pm --respect-item-release --pm-bin ./node_modules/.bin/pm --check",
-    "release:check": "npm run check && npm run docstring && npm run coverage && npm run accept:canonical-reader && npm run audit:prod && npm run pack:dry-run && npm run accept:packed && npm run changelog:check && npm run verify:release-changelog-date && npm run verify:release-publish-attestation",
+    "release:check": "npm run check && npm run lint && npm run duplication && npm run docstring && npm run coverage && npm run accept:canonical-reader && npm run audit:prod && npm run pack:dry-run && npm run accept:packed && npm run changelog:check && npm run verify:release-changelog-date && npm run verify:release-publish-attestation",
     "prepublishOnly": "npm run release:check",
     "release:notes": "pm-changelog --dependency-updates --pm-root .agents/pm --pm-arg=--output-budget --pm-arg=unbounded --pm-arg=--output-limit --pm-arg=unbounded --stdout --since-previous-tag --until-release-tag --release-version-from-package --date-from-version --item-url-base https://github.com/unbraind/pm-todos/blob/main/.agents/pm --respect-item-release --pm-bin ./node_modules/.bin/pm --github-step-summary --include-empty",
     "release:update-version": "node scripts/update-release-version.ts",
@@ -48,8 +50,12 @@
     "@unbrained/pm-cli": ">=2026.10.23"
   },
   "devDependencies": {
+    "@babel/eslint-parser": "8.1.5",
+    "@babel/plugin-syntax-typescript": "8.1.5",
     "@types/node": "26.6.11",
     "@unbrained/pm-cli": "2026.12.1",
+    "eslint": "10.16.0",
+    "jscpd": "5.4.3",
     "pm-changelog": "2026.11.30",
     "pm-ops": "2026.11.27",
     "typescript": "7.0.2",
@@ -109,6 +115,10 @@
   },
   "publishConfig": {
     "access": "public"
+  },
+  "duplicationGate": {
+    "threshold": 0,
+    "minTokens": 50
   },
   "coverageGate": {
     "sources": [

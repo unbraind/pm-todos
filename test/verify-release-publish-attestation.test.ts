@@ -122,13 +122,19 @@ test("the fail-open guard still admits a genuinely attested publish", () => {
   assert.deepEqual(audited.failures, [], "a readable --provenance binding must still pass");
 });
 
-test("this repository's own workflows pass the gate", () => {
-  // An unavailable canonical tag lookup is a deferral, never an attestation.
-  // Keep that result visible without depending on a live API success message.
+/** Capture the launcher's output and status independently from the audit object. */
+function reportCurrentRepo() {
   const audited = verify(root);
   const lines: string[] = [];
   let exitCode = 0;
   report(audited, (line) => lines.push(line), (code) => { exitCode = code; });
+  return { audited, lines, exitCode };
+}
+
+test("this repository's own workflows pass the gate", () => {
+  // An unavailable canonical tag lookup is a deferral, never an attestation.
+  // Keep that result visible without depending on a live API success message.
+  const { audited, lines, exitCode } = reportCurrentRepo();
   assert.equal(exitCode, 0, `the gate must pass on this repository:\n${lines.join("\n")}`);
   assert.deepEqual(audited.failures, []);
   assert.notEqual(audited.recognition.kind, "none", "the caller must be found");
@@ -150,10 +156,7 @@ test("a forced-offline tag lookup defers attestation without ever claiming one",
   const saved = process.env.PM_OPS_OFFLINE;
   try {
     process.env.PM_OPS_OFFLINE = "1";
-    const audited = verify(root);
-    const lines: string[] = [];
-    let exitCode = 0;
-    report(audited, (line) => lines.push(line), (code) => { exitCode = code; });
+    const { audited, lines, exitCode } = reportCurrentRepo();
     assert.equal(audited.recognition.kind, "unverified-offline", "a disabled lookup must defer, not refuse or attest");
     assert.equal(exitCode, 0, "a deferral is not a failure");
     assert.deepEqual(audited.failures, [], "an offline lookup must not manufacture publish failures");

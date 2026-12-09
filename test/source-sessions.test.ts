@@ -1,12 +1,11 @@
 import { testDepth, testTime } from "./support/depth.ts";
 /** Real, non-git SDK acceptance plus a seeded independent state machine. */
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync, symlinkSync } from "node:fs";
-import { dirname, join } from "node:path";
-import fs from "node:fs";
+import fs, { rmSync, readFileSync, writeFileSync, mkdirSync, symlinkSync } from "node:fs";
+import { join } from "node:path";
 import { syncBuiltinESMExports } from "node:module";
-import { tmpdir } from "node:os";
 import test from "node:test";
+import { plainTracker } from "./support/workspaces.ts";
 import * as core from "@unbrained/pm-cli/sdk";
 import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
 import extension, { applyTodoSourceSelection as apply, exportTodoSourceSelection as checkout, parseTodoSourceManifest, TodoSourceError, type TodoSourceFile, type TodoSourceManifest, type TodoSourceResult, serializeTodoTxtLine, type PmItem } from "../index.ts";
@@ -20,11 +19,7 @@ function numbers(result: TodoSourceResult): void {
 }
 /** Initialize a plain tracker; never rely on an enclosing git repository. */
 async function fixture(t: test.TestContext, count = 3) {
-  const root = mkdtempSync(join(tmpdir(), "todos-source-test-")), pmRoot = join(root, "tracker");
-  const ceiling = process.env.GIT_CEILING_DIRECTORIES;
-  process.env.GIT_CEILING_DIRECTORIES = dirname(root);
-  t.after(() => { if (ceiling === undefined) delete process.env.GIT_CEILING_DIRECTORIES; else process.env.GIT_CEILING_DIRECTORIES = ceiling; rmSync(root, { recursive: true, force: true }); });
-  await core.init(undefined, {}, { pmRoot, cwd: root, noExtensions: true });
+  const { root, pmRoot } = await plainTracker(t, "todos-source-test-", "explicit-cwd");
   const client = new core.PmClient({ pmRoot, author: "selection-test" });
   const ids: string[] = [];
   for (let n = 0; n < count; n++) {

@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { PmClient, createExtensionCommandSdk, readSettings, resolveRuntimeStatusRegistry } from "@unbrained/pm-cli/sdk";
 import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
 import extension, { isTerminalStatus, serializeTodoTxt, serializePiTodoDetails, renderDefaultMarkdown, renderGroupedMarkdown, renderTaskList, renderCheckboxMarkdown } from "../index.ts";
@@ -45,10 +45,16 @@ syncBuiltinESMExports();`);
   return { root, pmRoot, nodeOnly, pm, childMarker, client: new PmClient({ pmRoot, cwd: root, author: "bound-author" }) };
 }
 
-test("F04: configured terminal-done roles govern every TODO converter", async t => {
+/** Use the same terminal-done role in the converter and lifecycle cases. */
+async function acceptedStatusFixture(t: TestContext): Promise<ReturnType<typeof fixture>> {
   const f = fixture();
   t.after(() => rmSync(f.root, { recursive: true, force: true }));
   await f.client.schemaAddStatus("accepted", { role: ["terminal", "terminal_done"] });
+  return f;
+}
+
+test("F04: configured terminal-done roles govern every TODO converter", async t => {
+  const f = await acceptedStatusFixture(t);
   await f.client.schemaAddStatus("reviewing", { role: ["active"] });
   const registry = resolveRuntimeStatusRegistry((await readSettings(f.pmRoot)).schema);
   const accepted = (await f.client.create({ title: "Accepted fixture", type: "Task", status: "accepted", closeReason: "Reviewed fixture" })).item;
@@ -64,9 +70,7 @@ test("F04: configured terminal-done roles govern every TODO converter", async t 
 });
 
 test("F04: custom default-close imports and upserts retain required close evidence", async t => {
-  const f = fixture();
-  t.after(() => rmSync(f.root, { recursive: true, force: true }));
-  await f.client.schemaAddStatus("accepted", { role: ["terminal", "terminal_done"] });
+  const f = await acceptedStatusFixture(t);
   // The SDK governs closure evidence through the configured default-close role.
   const workflowFile = join(f.pmRoot, "schema", "workflows.json");
   const workflow = JSON.parse(readFileSync(workflowFile, "utf8")) as { workflow: { close_status: string } };

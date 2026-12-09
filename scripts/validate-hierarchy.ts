@@ -1,7 +1,7 @@
+import { archiveGitFiles, publicFleetRef } from "./validation-git.ts";
 import { fingerprintValidationTree, readonlyValidationTree } from "./validation-tree.ts";
 /** Measure hierarchy previews on committed public tracker data in a read-only non-git copy. */
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -15,11 +15,8 @@ const repo = resolve(source), scratch = mkdtempSync(join(tmpdir(), "todos-hierar
 const previousPath = process.env.PATH, previousCeiling = process.env.GIT_CEILING_DIRECTORIES;
 let restore: (() => void) | undefined;
 try {
-  const remote = execFileSync("git", ["-C", repo, "remote", "get-url", "origin"], { encoding: "utf8" }).trim();
-  assert.match(remote, /^https:\/\/github\.com\/unbraind\/pm-[a-z-]+(?:\.git)?$/);
-  const head = execFileSync("git", ["-C", repo, "rev-parse", "origin/main"], { encoding: "utf8" }).trim();
-  const archive = execFileSync("git", ["-C", repo, "archive", "--format=tar", head, ".agents/pm"], { maxBuffer: 64 * 1024 * 1024 });
-  mkdirSync(copy); execFileSync("tar", ["-xf", "-", "-C", copy], { input: archive });
+  const { head } = publicFleetRef(repo);
+  archiveGitFiles(repo, head, copy, [".agents/pm"]);
   const pmRoot = join(copy, ".agents", "pm"), initial = fingerprintValidationTree(copy).digest;
   restore = readonlyValidationTree(copy);
   const bin = join(scratch, "bin"); mkdirSync(bin); symlinkSync(process.execPath, join(bin, "node"));

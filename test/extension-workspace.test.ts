@@ -1,9 +1,9 @@
 /** Real installed schemas must be shared by topology, snapshots, writes and recovery. */
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { tmpdir } from "node:os";
 import test from "node:test";
+import { plainTracker } from "./support/workspaces.ts";
 import { spawnSync } from "node:child_process";
 import { decodeToon } from "@unbrained/pm-cli/sdk/testing";
 import * as core from "@unbrained/pm-cli/sdk";
@@ -13,10 +13,7 @@ import { packExtension } from "./packed-fixture.ts";
 
 /** Seed a plain tracker with a real schema extension and explicit native scope. */
 async function fixture(t: test.TestContext, strict = false, suffix = "one") {
-  const root = mkdtempSync(join(tmpdir(), "todos-extension-context-")), pmRoot = join(root, "tracker"), ceiling = process.env.GIT_CEILING_DIRECTORIES;
-  process.env.GIT_CEILING_DIRECTORIES = dirname(root);
-  t.after(() => { if (ceiling === undefined) delete process.env.GIT_CEILING_DIRECTORIES; else process.env.GIT_CEILING_DIRECTORIES = ceiling; rmSync(root, { recursive: true, force: true }); });
-  await core.init(undefined, {}, { pmRoot, noExtensions: true });
+  const { root, pmRoot } = await plainTracker(t, "todos-extension-context-", "sdk");
   const shape = await installSchemaFixture(core, root, pmRoot, suffix);
   // Use the actual package producer to declare all fields used by every path.
   await core.packageInstall(packExtension(root), { project: true }, { pmRoot });

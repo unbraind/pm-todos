@@ -1,23 +1,19 @@
 import { testDepth, testTime } from "./support/depth.ts";
 /** Real tracker acceptance for reviewed checklist relationships, including replay and races. */
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync, symlinkSync, cpSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, readFileSync, writeFileSync, mkdirSync, symlinkSync, cpSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
+import { plainTracker } from "./support/workspaces.ts";
 import * as core from "@unbrained/pm-cli/sdk";
 import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
 import extension, { applyTodoHierarchy as apply, exportTodoHierarchy as checkout, parseTodoHierarchySession, type TodoHierarchyResult, type TodoHierarchyRelation } from "../index.ts";
 
 /** Seed relationships and native fields outside git, with explicit relationship/scope values. */
 async function fixture(t: test.TestContext, count = 5) {
-  const root = mkdtempSync(join(tmpdir(), "todos-hierarchy-")), pmRoot = join(root, "tracker");
-  const ceiling = process.env.GIT_CEILING_DIRECTORIES;
-  process.env.GIT_CEILING_DIRECTORIES = dirname(root);
-  t.after(() => { if (ceiling === undefined) delete process.env.GIT_CEILING_DIRECTORIES; else process.env.GIT_CEILING_DIRECTORIES = ceiling; rmSync(root, { recursive: true, force: true }); });
-  await core.init(undefined, {}, { pmRoot, cwd: root, noExtensions: true });
+  const { root, pmRoot } = await plainTracker(t, "todos-hierarchy-", "explicit-cwd");
   const client = new core.PmClient({ pmRoot, cwd: root, author: "hierarchy-test" }), ids: string[] = [];
   for (let index = 0; index < count; index++) {
     const result = await client.create({ id: `hierarchy-${index}`, title: index === 2 ? "Same title" : `Row ${index}`, type: "Task", unset: ["parent", "sprint", "release", "blocked_by"], dep: [], priority: 2, tags: "fixture", description: "Retained description", body: "Retained body", comment: ["text=Original comment"], note: ["text=Original note"], file: ["path=example.ts"], doc: ["path=README.md"], test: ["command=node --version"], acceptanceCriteria: "Preserve relationships" });
@@ -51,6 +47,15 @@ function counts(result: TodoHierarchyResult): void {
   assert.ok(result.changes.length <= 40 && result.affected.length <= 40 && result.refusals.length <= 40);
 }
 
+/** Snapshot the affected scope and validate a successful preview's receipt. */
+async function previewHierarchy(f: Awaited<ReturnType<typeof fixture>>, session: unknown, text: string) {
+  const before = await state(f.pmRoot, f.ids);
+  const preview = await apply(f.pmRoot, session, text, { author: "hierarchy-test", dryRun: true });
+  assert.equal(preview.ok, true, JSON.stringify(preview));
+  counts(preview);
+  return { before, preview };
+}
+
 test("reindenting a marked child proposes one parent change, with affected ancestors/children only and idempotent read-back", async t => {
   const f = await fixture(t);
   await f.client.update(f.ids[1], { parent: f.ids[0] });
@@ -58,9 +63,7 @@ test("reindenting a marked child proposes one parent change, with affected ances
   const exported = await checkout(f.pmRoot, f.ids.slice(0, 3));
   assert.deepEqual(parseTodoHierarchySession(JSON.parse(JSON.stringify(exported.session))), exported.session);
   const text = markdown(f.ids.slice(0, 3), [null, f.ids[2], null]);
-  const before = await state(f.pmRoot, f.ids);
-  const preview = await apply(f.pmRoot, exported.session, text, { author: "hierarchy-test", dryRun: true });
-  assert.equal(preview.ok, true, JSON.stringify(preview)); counts(preview);
+  const { before, preview } = await previewHierarchy(f, exported.session, text);
   assert.equal(preview.changed, 1); assert.deepEqual(preview.changes, [{ id: f.ids[1], relation: "parent", before: f.ids[0], after: f.ids[2] }]);
   assert.deepEqual(preview.affected, f.ids.slice(0, 4).sort()); assert.deepEqual(await state(f.pmRoot, f.ids), before);
   const result = await apply(f.pmRoot, exported.session, text, { author: "hierarchy-test" });
@@ -351,10 +354,13 @@ test("peer completion at every boundary is reported truthfully; unrelated native
     await f.client.update(ids[1], { dep: [`id=${f.ids[4]},kind=related`] });
     const retained = (await state(f.pmRoot, [ids[1]]))[0].dependencies;
     const exported = await checkout(f.pmRoot, ids), text = markdown(ids, [null, ids[0], null]);
-    let peer: TodoHierarchyResult | undefined;
+    const peerReceipts: TodoHierarchyResult[] = [];
     const receipt = await apply(f.pmRoot, exported.session, text, { author: "first-agent", async onBoundary(at) {
-      if (at === boundary && !peer) peer = await apply(f.pmRoot, exported.session, text, { author: "peer-agent" });
+      if (at === boundary && peerReceipts.length === 0) {
+        peerReceipts.push(await apply(f.pmRoot, exported.session, text, { author: "peer-agent" }));
+      }
     } });
+    const [peer] = peerReceipts;
     assert.equal(receipt.ok, true, JSON.stringify(receipt)); assert.equal(peer?.ok, true); assert.equal(receipt.applied + peer!.applied, 1);
     assert.deepEqual((await state(f.pmRoot, [ids[1]]))[0].dependencies, retained);
   }
@@ -396,9 +402,7 @@ test("large previews bound changes and affected output while excluding unrelated
   const f = await fixture(t, 53), ids = f.ids.slice(0, 51);
   const exported = await checkout(f.pmRoot, ids);
   const text = markdown(ids, ids.map((_,index) => index ? ids[0] : null));
-  const before = await state(f.pmRoot, f.ids);
-  const preview = await apply(f.pmRoot, exported.session, text, { author: "hierarchy-test", dryRun: true });
-  assert.equal(preview.ok, true, JSON.stringify(preview)); counts(preview);
+  const { before, preview } = await previewHierarchy(f, exported.session, text);
   assert.equal(preview.changed, 50); assert.equal(preview.changes.length, 40); assert.equal(preview.omittedChanges, 10);
   assert.equal(preview.affected.length, 40); assert.equal(preview.omittedAffected, 11); assert.deepEqual(await state(f.pmRoot, f.ids), before);
 });

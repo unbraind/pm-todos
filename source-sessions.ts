@@ -1,4 +1,4 @@
-import { todoExtensionFieldNames, withTodoWorkspace, type TodoWorkspaceSdk } from "./workspace.ts";
+import { todoExtensionFieldNames, validTodoApplyOptions, withTodoWorkspace, type TodoWorkspaceSdk } from "./workspace.ts";
 /** Explicit cross-file ownership; core owns item storage, leases and transaction journals. */
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
@@ -343,7 +343,7 @@ export async function applyTodoSourceSelection(pmRoot: string, manifest: unknown
   try {
     const parsed = request({ action: "apply", manifest, files });
     if (parsed.action !== "apply") throw new Error("unreachable");
-    if (typeof options.author !== "string" || !options.author.trim() || options.author.length > 160 || (options.dryRun !== undefined && typeof options.dryRun !== "boolean")) throw new TodoSourceError("invalid_input", "Supply a bounded nonempty author and an optional boolean dryRun.");
+    if (!validTodoApplyOptions(options)) throw new TodoSourceError("invalid_input", "Supply a bounded nonempty author and an optional boolean dryRun.");
     const core = sdk(options.sdk);
     return await withTodoWorkspace(core, pmRoot, async () => {
       const settings = await core.readSettings(pmRoot);
