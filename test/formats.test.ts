@@ -1,3 +1,4 @@
+import { roundTripItems, sortingItems } from "./support/items.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -125,10 +126,7 @@ test("serializeTodoTxtLine marks done items with x and omits priority", () => {
 });
 
 test("serializeTodoTxt round-trips through parseTodoTxt (lossless on mapped fields)", () => {
-  const items = [
-    { id: "pm-1", title: "Task A", status: "open", priority: 0, tags: ["proj"], deadline: "2026-07-01T00:00:00.000Z" },
-    { id: "pm-2", title: "Task B", status: "closed", priority: 2, tags: [] },
-  ];
+  const items = roundTripItems();
   const txt = serializeTodoTxt(items);
   const parsed = parseTodoTxt(txt);
   assert.equal(parsed.length, 2);
@@ -328,24 +326,27 @@ test("renderTaskList can group by type", () => {
 // Default markdown (byte-stability of the historical format)
 // ---------------------------------------------------------------------------
 
+/** Frozen markdown bytes, including the final newline. */
+const historicalMarkdown = [
+  "# TODO",
+  "",
+  "<!-- Exported from pm-cli on 2026-06-02T00:00:00.000Z -->",
+  "",
+  "## Open",
+  "",
+  "- [ ] Open task [Task] <!-- pm-a -->",
+  "- [ ] In progress [Bug] <!-- pm-b -->",
+  "",
+  "## Done",
+  "",
+  "- [x] Closed task <!-- pm-c -->",
+  "",
+].join("\n");
+
 test("renderDefaultMarkdown matches the historical layout exactly", () => {
   const out = renderDefaultMarkdown(sampleItems, "2026-06-02T00:00:00.000Z");
-  const expected = [
-    "# TODO",
-    "",
-    "<!-- Exported from pm-cli on 2026-06-02T00:00:00.000Z -->",
-    "",
-    "## Open",
-    "",
-    "- [ ] Open task [Task] <!-- pm-a -->",
-    "- [ ] In progress [Bug] <!-- pm-b -->",
-    "",
-    "## Done",
-    "",
-    "- [x] Closed task <!-- pm-c -->",
-    "",
-  ].join("\n");
-  assert.equal(out, expected);
+
+  assert.equal(out, historicalMarkdown);
 });
 
 test("markdown metadata is opt-in and round-trips priority/deadline tokens", () => {
@@ -501,11 +502,7 @@ test("serializeTodoTxtLine omits date/kv fields when absent (back-compat)", () =
 // Export sort
 // ---------------------------------------------------------------------------
 
-const sortSample = [
-  { id: "pm-1", title: "Banana", status: "open", priority: 2, deadline: "2026-05-01" },
-  { id: "pm-2", title: "apple", status: "open", priority: 0, deadline: "2026-07-01" },
-  { id: "pm-3", title: "Cherry", status: "open", deadline: "2026-06-01" }, // no priority
-];
+const sortSample = sortingItems();
 
 test("sortItems by priority puts highest (0) first, missing last", () => {
   const out = sortItems(sortSample, "priority");
@@ -590,7 +587,7 @@ test("buildTodoContextSnapshot includes tags only when requested", () => {
     nowIso: "2026-06-10T09:00:00.000Z",
   });
   assert.equal(compact.focus[0].id, "pm-a");
-  assert.equal(Object.prototype.hasOwnProperty.call(compact.focus[0], "tags"), false);
+  assert.equal(Object.hasOwn(compact.focus[0], "tags"), false);
 
   const withTags = buildTodoContextSnapshot(items, {
     limit: 1,
@@ -615,22 +612,8 @@ test("default markdown export is byte-identical to the frozen contract", () => {
     { id: "pm-c", title: "Closed task", status: "closed", type: "Task", sprint: "S1", completionDate: "2026-01-02" },
   ];
   const out = renderDefaultMarkdown(items, "2026-06-02T00:00:00.000Z");
-  const expected = [
-    "# TODO",
-    "",
-    "<!-- Exported from pm-cli on 2026-06-02T00:00:00.000Z -->",
-    "",
-    "## Open",
-    "",
-    "- [ ] Open task [Task] <!-- pm-a -->",
-    "- [ ] In progress [Bug] <!-- pm-b -->",
-    "",
-    "## Done",
-    "",
-    "- [x] Closed task <!-- pm-c -->",
-    "",
-  ].join("\n");
-  assert.equal(out, expected);
+
+  assert.equal(out, historicalMarkdown);
 });
 
 // ---------------------------------------------------------------------------
@@ -1017,7 +1000,9 @@ function measure<TInput>(call: (input: TInput) => void, input: TInput, iteration
     return (consumed.user + consumed.system) / 1000;
   };
   time(); // Warm before calibration so JIT does not select a tiny batch.
-  while (iterations === undefined && count < 4096 && Math.min(time(), time(), time()) < 5) count *= 2;
+  if (iterations === undefined) {
+    while (count < 4096 && Math.min(time(), time(), time()) < 5) count *= 2;
+  }
   return { ms: Math.min(time(), time(), time()), iterations: count };
 }
 

@@ -15,11 +15,11 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 
+import { cliWorkspace } from "./support/workspaces.ts";
 import { packExtension } from "./packed-fixture.ts";
 
 /** The pm binary shipped with the installed dev dependency. */
@@ -79,22 +79,7 @@ function freshWorkspace(): {
   run: (args: string[]) => PmResult;
   cleanup: () => void;
 } {
-  const root = mkdtempSync(join(tmpdir(), "pm-todos-closereason-"));
-  const tracker = join(root, "tracker");
-  const home = join(root, "home");
-  const xdgConfig = join(root, "xdg-config");
-  const xdgData = join(root, "xdg-data");
-  mkdirSync(home);
-  mkdirSync(xdgConfig);
-  mkdirSync(xdgData);
-  const env = {
-    ...process.env,
-    HOME: home,
-    PM_GLOBAL_PATH: join(root, "global-pm"),
-    PM_TELEMETRY_DISABLED: "1",
-    XDG_CONFIG_HOME: xdgConfig,
-    XDG_DATA_HOME: xdgData,
-  };
+  const { root, tracker, env } = cliWorkspace("pm-todos-closereason-", "xdg");
   const run = (args: string[]): PmResult => {
     const result = spawnSync(pmBin, args, { cwd: root, env, encoding: "utf-8" });
     return { status: result.status, stdout: result.stdout, stderr: result.stderr };

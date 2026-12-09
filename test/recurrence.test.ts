@@ -576,7 +576,7 @@ test("stored schedule model: 500 random source/successor edit, lifecycle, deleti
         assert.equal(result.code ?? result.action, expected, label + " outcome");
         if (result.ok && model.target.exists && expected !== "rescheduled") assert.equal(result.action === "unchanged", equalBefore, label + " unchanged iff stored equals intended");
         if (expected === "rescheduled") {
-          model.target.schedule = { ...intended! }; model.target.managed = { ...intended! }; totals.rescheduled++;
+          Object.assign(model.target, { schedule: { ...intended! }, managed: { ...intended! } }); totals.rescheduled++;
         }
         if (expected === "unchanged") totals.unchanged++;
         if (expected === "foreign_schedule") {
@@ -608,24 +608,24 @@ test("stored schedule model: 500 random source/successor edit, lifecycle, deleti
           await editSource();
         } else if (choice === 3 && model.source.exists) {
           if (model.source.status !== "closed") await client.close(sourceId, "Model source completion");
-          model.source.status = "closed"; model.source.completion = ["2026-10-25", "2026-10-26", "2026-10-28"][random(3)];
+          Object.assign(model.source, { status: "closed", completion: ["2026-10-25", "2026-10-26", "2026-10-28"][random(3)] });
           await editSource();
         } else if (choice === 4 && model.source.exists && model.source.status === "closed") {
-          await client.reopen(sourceId, "Model source reopening"); model.source.status = "open";
+          await client.reopen(sourceId, "Model source reopening"); Object.assign(model.source, { status: "open" });
         } else if (choice === 5 && model.source.exists) {
-          await client.delete(sourceId); model.source.exists = false;
+          await client.delete(sourceId); Object.assign(model.source, { exists: false });
         } else if (choice === 6 && model.target.exists) {
           const deadline = ["2026-11-09", "2026-11-10", "2026-12-01"][random(3)];
           await client.update(targetId, { deadline, author: "peer" });
-          model.target.schedule.deadline = resolveIsoOrRelative(deadline, new Date("2026-10-20T00:00:00.000Z"), "deadline");
+          Object.assign(model.target.schedule, { deadline: resolveIsoOrRelative(deadline, new Date("2026-10-20T00:00:00.000Z"), "deadline") });
         } else if (choice === 7 && model.target.exists && model.target.schedule.status !== "closed") {
-          await client.close(targetId, "Peer successor completion"); model.target.schedule.status = "closed";
+          await client.close(targetId, "Peer successor completion"); Object.assign(model.target.schedule, { status: "closed" });
         } else if (choice === 8 && model.target.exists) {
-          await client.delete(targetId); model.target.exists = false; model.target.deleted = true;
+          await client.delete(targetId); Object.assign(model.target, { exists: false, deleted: true });
         } else if (choice === 9 && model.target.exists) {
           if (model.target.schedule.status === "closed") await client.reopen(targetId, "Peer successor reopening");
           const status = random(2) ? "open" : "in_progress";
-          await client.update(targetId, { status }); model.target.schedule.status = status;
+          await client.update(targetId, { status }); Object.assign(model.target.schedule, { status });
         } else if (choice >= 10) await operation(choice === 10 ? "preview" : choice === 11 ? "apply" : "replay", label);
         await check(label); totals.steps++;
       }

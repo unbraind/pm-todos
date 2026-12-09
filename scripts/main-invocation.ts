@@ -1,10 +1,8 @@
 /**
  * Shared entry-point guard for the executable scripts in this package.
  *
- * All three shipped scripts (the coverage gate, the docstring gate and the
- * merge-driver preparer) must behave identically when imported by their suites
- * versus executed as `main`, so the comparison lives in exactly one measured
- * module and can never drift between copies.
+ * The docstring and release verification scripts use the same path comparison
+ * to distinguish direct execution from an import in their test suites.
  */
 
 import { realpathSync } from "node:fs";

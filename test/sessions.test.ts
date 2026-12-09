@@ -1,9 +1,9 @@
+import { seedEditingSession } from "./support/workspaces.ts";
 import { testTime } from "./support/depth.ts";
 /** Sessions use real SDK trackers and compare under core item locks. */
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, rmSync, readFileSync, readdirSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
-import fs from "node:fs";
+import fs, { mkdtempSync, rmSync, readFileSync, readdirSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import fsp from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -104,9 +104,7 @@ test("merged source provenance reflects independent priority, tag and deadline c
   const root = mkdtempSync(join(tmpdir(), "todos-merged-source-"));
   const pmRoot = join(root, "tracker");
   try {
-    await init(undefined, {}, { pmRoot, cwd: root, noExtensions: true });
-    const created = await create({ title: "Original", type: "Task", priority: 2, tags: "project", author: "test-agent" }, { pmRoot });
-    const id = String(created.item.id);
+    const id = await seedEditingSession(root, pmRoot);
     for (const change of [{ priority: 0 }, { tags: "project,new" }, { deadline: "2026-11-01" }]) {
       const exported = await exportTodoEditingSession(pmRoot);
       const title = String((await get(id, {}, { pmRoot })).item.title);
@@ -248,9 +246,7 @@ test("real non-git tracker: preview, guarded apply, replay and omission preserve
   const oldCeiling = process.env.GIT_CEILING_DIRECTORIES;
   process.env.GIT_CEILING_DIRECTORIES = dirname(root);
   try {
-    await init(undefined, {}, { pmRoot, cwd: root, noExtensions: true });
-    const created = await create({ title: "Original", type: "Task", priority: 2, tags: "project", author: "test-agent" }, { pmRoot });
-    const id = String(created.item.id);
+    const id = await seedEditingSession(root, pmRoot);
     const exported = await exportTodoEditingSession(pmRoot);
     const text = exported.text.replace("Original", "External");
     assert.equal((await applyTodoEditingSession(pmRoot, exported.session, text, { author: "test-agent", dryRun: true })).changed, 1);

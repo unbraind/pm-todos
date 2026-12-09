@@ -20,11 +20,11 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { before, beforeEach } from "node:test";
 
+import { cliWorkspace } from "./support/workspaces.ts";
 import { packExtension } from "./packed-fixture.ts";
 
 import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
@@ -36,22 +36,7 @@ import extension from "../index.ts";
 const pmBin = join(process.cwd(), "node_modules", ".bin", "pm");
 
 /** Shared workspace root, tracker, and env. */
-const root = mkdtempSync(join(tmpdir(), "pm-todos-cov-"));
-const tracker = join(root, "tracker");
-const home = join(root, "home");
-const xdgConfig = join(root, "xdg-config");
-const xdgData = join(root, "xdg-data");
-mkdirSync(home);
-mkdirSync(xdgConfig);
-mkdirSync(xdgData);
-const env: NodeJS.ProcessEnv = {
-  ...process.env,
-  HOME: home,
-  PM_GLOBAL_PATH: join(root, "global-pm"),
-  PM_TELEMETRY_DISABLED: "1",
-  XDG_CONFIG_HOME: xdgConfig,
-  XDG_DATA_HOME: xdgData,
-};
+const { root, tracker, env } = cliWorkspace("pm-todos-cov-", "xdg");
 execFileSync(pmBin, ["init", tracker, "--json"], { cwd: root, env, encoding: "utf-8" });
 execFileSync(pmBin, ["--pm-path", tracker, "package", "install", packExtension(root), "--project", "--json"], {
   cwd: root, env, encoding: "utf-8",
@@ -273,30 +258,41 @@ test("todos sync with --dry-run does not write", async () => {
   assert.equal(readFileSync(file, "utf-8"), before);
 });
 
+/** Verify the number of rows accounted for by a successful import or sync. */
+function assertImportedRows(outcome: { result: unknown }, expected: number): void {
+  const result = outcome.result as { imported: number; updated?: number };
+  assert.equal(result.imported + (result.updated ?? 0), expected);
+}
+
+/** Verify that a refused creation is surfaced as a dropped row and failed command. */
+function assertDroppedCreation(outcome: { result: unknown }, title: string): void {
+  const receipt = outcome.result as { imported: number; skipped: number; dropped?: Array<{ title: string }> };
+  assert.equal(receipt.imported, 0);
+  assert.equal(receipt.skipped, 1);
+  assert.equal(receipt.dropped?.[0]?.title, title);
+  assert.equal(process.exitCode, 1);
+}
+
 test("todos sync with --format jsonl/todotxt/todojson/checkbox", async () => {
   // jsonl
   const f1 = tempFile("s3.jsonl", JSON.stringify({ id: "pm-1", title: "Task", status: "open", type: "Task" }) + "\n");
   const r1 = await harness.runCommand({ command: "todos sync", args: [f1], options: { format: "jsonl" }, pmRoot: tracker });
-  const res1 = r1.result as { imported: number; updated?: number };
-  assert.equal(res1.imported + (res1.updated ?? 0), 1);
+  assertImportedRows(r1, 1);
 
   // todotxt
   const f2 = tempFile("s4.txt", "(A) Task +proj due:2026-07-01\n");
   const r2 = await harness.runCommand({ command: "todos sync", args: [f2], options: { format: "todotxt" }, pmRoot: tracker });
-  const res2 = r2.result as { imported: number; updated?: number };
-  assert.equal(res2.imported + (res2.updated ?? 0), 1);
+  assertImportedRows(r2, 1);
 
   // todojson
   const f3 = tempFile("s5.json", JSON.stringify({ action: "list", todos: [{ id: 1, text: "Task", done: false }], nextId: 2 }));
   const r3 = await harness.runCommand({ command: "todos sync", args: [f3], options: { format: "todojson" }, pmRoot: tracker });
-  const res3 = r3.result as { imported: number; updated?: number };
-  assert.equal(res3.imported + (res3.updated ?? 0), 1);
+  assertImportedRows(r3, 1);
 
   // checkbox
   const f4 = tempFile("s6.md", "- [ ] task\n- [x] done\n");
   const r4 = await harness.runCommand({ command: "todos sync", args: [f4], options: { format: "checkbox" }, pmRoot: tracker });
-  const res4 = r4.result as { imported: number; updated?: number };
-  assert.equal(res4.imported + (res4.updated ?? 0), 2);
+  assertImportedRows(r4, 2);
 });
 
 test("todos sync with --format tasklist is rejected", async () => {
@@ -323,14 +319,12 @@ test("todos sync with --filter, --section, --no-section-tags, --closed-as, --sta
   // filter status=open
   const f1 = tempFile("s9.md", "# TODO\n\n- [ ] Open\n- [x] Done\n");
   const r1 = await harness.runCommand({ command: "todos sync", args: [f1], options: { filter: "status=open" }, pmRoot: tracker });
-  const res1f = r1.result as { imported: number; updated?: number };
-  assert.equal(res1f.imported + (res1f.updated ?? 0), 1);
+  assertImportedRows(r1, 1);
 
   // section
   const f2 = tempFile("s10.md", "## Backlog\n- [ ] A\n## Done\n- [x] B\n");
   const r2 = await harness.runCommand({ command: "todos sync", args: [f2], options: { section: "Backlog" }, pmRoot: tracker });
-  const res2s = r2.result as { imported: number; updated?: number };
-  assert.equal(res2s.imported + (res2s.updated ?? 0), 1);
+  assertImportedRows(r2, 1);
 
   // closed-as canceled
   const f3 = tempFile("s11.md", "# TODO\n\n- [x] CancelMe\n");
@@ -402,8 +396,7 @@ test("todos sync throws USAGE when no file and NOT_FOUND for missing file", asyn
 test("todos import creates items from markdown", async () => {
   const file = tempFile("i1.md", "# TODO\n\n- [ ] Task A\n- [x] Done B\n");
   const result = await harness.runImporter({ importer: "todos", args: [file], pmRoot: tracker });
-  const res = result.result as { imported: number; updated?: number };
-  assert.equal(res.imported + (res.updated ?? 0), 2);
+  assertImportedRows(result, 2);
 });
 
 test("todos import with --dry-run previews", async () => {
@@ -444,8 +437,7 @@ test("todos import with --glob matches files", async () => {
   tempFile("a.todo.md", "- [ ] task a\n");
   tempFile("b.todo.md", "- [ ] task b\n");
   const result = await harness.runImporter({ importer: "todos", options: { glob: "*.todo.md" }, pmRoot: tracker });
-  const res = result.result as { imported: number; updated?: number };
-  assert.equal(res.imported + (res.updated ?? 0), 2);
+  assertImportedRows(result, 2);
 });
 
 test("todos import with --glob no matches throws NOT_FOUND", async () => {
@@ -477,38 +469,32 @@ test("todos import with --format jsonl/todotxt/todojson/checkbox", async () => {
   // jsonl
   const f1 = tempFile("i4.jsonl", JSON.stringify({ id: "pm-cov-format-jsonl", title: "Task", status: "open", type: "Task", priority: 2, tags: ["x"], deadline: "2026-07-01T00:00:00.000Z", assignee: "alice", sprint: "S1", kv: { k: "v" } }) + "\n");
   const r1 = await harness.runImporter({ importer: "todos", args: [f1], options: { format: "jsonl", upsert: true }, pmRoot: tracker });
-  const res1j = r1.result as { imported: number; updated?: number };
-  assert.equal(res1j.imported + (res1j.updated ?? 0), 1);
+  assertImportedRows(r1, 1);
 
   // todotxt
   const f2 = tempFile("i5.txt", "(A) Task +proj @home due:2026-07-01\nx 2026-06-01 Done\n");
   const r2 = await harness.runImporter({ importer: "todos", args: [f2], options: { format: "todotxt" }, pmRoot: tracker });
-  const res2t = r2.result as { imported: number; updated?: number };
-  assert.equal(res2t.imported + (res2t.updated ?? 0), 2);
+  assertImportedRows(r2, 2);
 
   // todojson (upsert is implicit)
   const f3 = tempFile("i6.json", JSON.stringify({ action: "list", todos: [{ id: 1, text: "A", done: false }, { id: 2, text: "B", done: true }], nextId: 3 }));
   const r3 = await harness.runImporter({ importer: "todos", args: [f3], options: { format: "todojson" }, pmRoot: tracker });
-  const res3 = r3.result as { imported: number; updated?: number };
-  assert.equal(res3.imported + (res3.updated ?? 0), 2);
+  assertImportedRows(r3, 2);
 
   // checkbox
   const f4 = tempFile("i7.md", "- [ ] task a\n- [x] task b\n");
   const r4 = await harness.runImporter({ importer: "todos", args: [f4], options: { format: "checkbox" }, pmRoot: tracker });
-  const res4c = r4.result as { imported: number; updated?: number };
-  assert.equal(res4c.imported + (res4c.updated ?? 0), 2);
+  assertImportedRows(r4, 2);
 });
 
 test("todos import with --filter status/type", async () => {
   const file = tempFile("i8.md", "# TODO\n\n- [ ] Open\n- [x] Closed\n");
   const r1 = await harness.runImporter({ importer: "todos", args: [file], options: { filter: "status=open" }, pmRoot: tracker });
-  const res1f = r1.result as { imported: number; updated?: number };
-  assert.equal(res1f.imported + (res1f.updated ?? 0), 1);
+  assertImportedRows(r1, 1);
 
   const file2 = tempFile("i9.md", "# TODO\n\n- [ ] Task [Feature] <!-- pm-x -->\n");
   const r2 = await harness.runImporter({ importer: "todos", args: [file2], options: { filter: "type=Feature" }, pmRoot: tracker });
-  const res2f = r2.result as { imported: number; updated?: number };
-  assert.equal(res2f.imported + (res2f.updated ?? 0), 1);
+  assertImportedRows(r2, 1);
 });
 
 test("todos import with no items found reports zero", async () => {
@@ -527,11 +513,7 @@ test("todos import reports dropped lines when pm rejects a create", async () => 
       options: { type: "DefinitelyMissingType" },
       pmRoot: tracker,
     });
-    const receipt = result.result as { imported: number; skipped: number; dropped?: Array<{ title: string }> };
-    assert.equal(receipt.imported, 0);
-    assert.equal(receipt.skipped, 1);
-    assert.equal(receipt.dropped?.[0]?.title, "CreateDrop");
-    assert.equal(process.exitCode, 1);
+    assertDroppedCreation(result, "CreateDrop");
   } finally {
     process.exitCode = beforeExitCode;
   }
@@ -558,8 +540,7 @@ test("todos import reports dropped lines when pm rejects an upsert update", asyn
 test("todos import with --section only imports named section", async () => {
   const file = tempFile("i11.md", "## Backlog\n- [ ] A\n## Done\n- [x] B\n");
   const result = await harness.runImporter({ importer: "todos", args: [file], options: { section: "Backlog" }, pmRoot: tracker });
-  const res = result.result as { imported: number; updated?: number };
-  assert.equal(res.imported + (res.updated ?? 0), 1);
+  assertImportedRows(result, 1);
 });
 
 test("todos sync reports dropped lines and preserves the source file", async () => {
@@ -632,8 +613,7 @@ test("todos sync dropped re-export uses the native Error arm too", async () => {
 test("todos-import legacy importer creates items from file option", async () => {
   const file = tempFile("li1.md", "# TODO\n\n- [ ] Legacy task\n");
   const result = await harness.runImporter({ importer: "todos-import", options: { file }, pmRoot: tracker });
-  const res = result.result as { imported: number; updated?: number };
-  assert.equal(res.imported + (res.updated ?? 0), 1);
+  assertImportedRows(result, 1);
 });
 
 test("todos-import legacy importer refuses when no file is provided", async () => {
@@ -652,11 +632,7 @@ test("todos-import legacy importer reports dropped lines", async () => {
       options: { file, type: "DefinitelyMissingType" },
       pmRoot: tracker,
     });
-    const receipt = result.result as { imported: number; skipped: number; dropped?: Array<{ title: string }> };
-    assert.equal(receipt.imported, 0);
-    assert.equal(receipt.skipped, 1);
-    assert.equal(receipt.dropped?.[0]?.title, "LegacyDrop");
-    assert.equal(process.exitCode, 1);
+    assertDroppedCreation(result, "LegacyDrop");
   } finally {
     process.exitCode = beforeExitCode;
   }

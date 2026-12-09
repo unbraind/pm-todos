@@ -1,5 +1,6 @@
 /** Verify durable graph prefixes through the installed artifact and its supported peer loader. */
 import assert from "node:assert/strict";
+import { locatePackedItem } from "./packed-native-item.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import type * as Core from "@unbrained/pm-cli/sdk";
@@ -16,8 +17,7 @@ const client = new core.PmClient({ pmRoot, author: "prefix-owner" });
 async function state(applied = false): Promise<string> {
   const documents = [];
   for (const id of ids) {
-    const located = await core.locateItem(pmRoot, id, settings.id_prefix, settings.item_format, core.resolveItemTypeRegistry(settings, core.getActiveExtensionRegistrations()).type_to_folder);
-    assert.ok(located);
+    const located = await locatePackedItem(core, pmRoot, id, settings);
     const { document } = await core.readLocatedItem(located, { schema: settings.schema, extensionFieldNames: core.getActiveExtensionRegistrations()?.item_fields.flatMap(entry => entry.fields.map(field => field.name)) });
     const history = await core.readHistoryEntries(core.getHistoryPath(pmRoot, id), id);
     assert.equal(core.verifyHistoryEntries(history, document).ok, true);

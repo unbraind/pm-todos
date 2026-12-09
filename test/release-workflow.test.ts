@@ -71,3 +71,13 @@ test('package-owned approval and preparation inputs are preserved', () => {
   "node-version": "22.18.0"
 });
 });
+
+test('release check runs the canonical ESLint and duplication launchers in order', () => {
+  const { scripts } = JSON.parse(readFileSync('package.json', 'utf8')) as { scripts: Record<string, string> };
+  assert.equal(scripts.lint, 'node scripts/lint.ts');
+  assert.equal(scripts.duplication, 'node scripts/duplication-gate.ts');
+  const steps = scripts['release:check'].split(' && ');
+  const lint = steps.indexOf('npm run lint');
+  assert.ok(lint >= 0, 'release check must run lint');
+  assert.equal(steps[lint + 1], 'npm run duplication');
+});

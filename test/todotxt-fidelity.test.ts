@@ -1,12 +1,12 @@
 /** Fidelity properties for the public conversion and real persisted tracker. */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
 import extension, { parseTodoTxtLine, serializeTodoTxtLine, serializeTodoTxt, todoTxtItemToPm } from "../index.ts";
+import { cliWorkspace } from "./support/workspaces.ts";
 import { packExtension } from "./packed-fixture.ts";
 
 /** Generate reproducible combinations across the captured todo.txt grammar. */
@@ -55,14 +55,9 @@ test("fidelity reflects edits to title, tags, priority, deadline and key:value f
 });
 
 test("fidelity persists through installed CLI import/export/upsert/sync with real SDK", async () => {
-  const root = mkdtempSync(join(tmpdir(), "pm-todos-fidelity-"));
-  const tracker = join(root, "tracker");
+  const { root, tracker, pmBin, env } = cliWorkspace("pm-todos-fidelity-", "short");
   const input = join(root, "todo.txt");
   const output = join(root, "export.txt");
-  const home = join(root, "home");
-  mkdirSync(home);
-  const env = { ...process.env, HOME: home, PM_GLOBAL_PATH: join(root, "global"), PM_TELEMETRY_DISABLED: "1", XDG_CONFIG_HOME: join(root, "config"), XDG_DATA_HOME: join(root, "data") };
-  const pmBin = join(process.cwd(), "node_modules", ".bin", "pm");
   /** Run the installed package against a disposable tracker, outside the repo. */
   const runPm = (args: string[]): string => execFileSync(pmBin, args, { cwd: root, env, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] });
   try {

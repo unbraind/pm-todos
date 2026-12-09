@@ -1,3 +1,4 @@
+import { archiveGitFiles, publicFleetRef } from "./validation-git.ts";
 import { fingerprintValidationTree, readonlyValidationTree } from "./validation-tree.ts";
 /** Compare built session APIs on immutable public tracker copies outside git. */
 import assert from "node:assert/strict";
@@ -8,13 +9,6 @@ import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { listAllComplete } from "@unbrained/pm-cli/sdk";
 
-/** Extract committed data only; never copy mutable checkout caches or local data. */
-function archive(repo: string, ref: string, destination: string, paths: string[] = []): void {
-  mkdirSync(destination, { recursive: true });
-  const tar = execFileSync("git", ["-C", repo, "archive", "--format=tar", ref, ...paths], { maxBuffer: 64 * 1024 * 1024 });
-  execFileSync("tar", ["-xf", "-", "-C", destination], { input: tar });
-}
-
 const repos = process.argv.slice(2).map(repo => resolve(repo));
 assert.ok(repos.length, "Pass public fleet repository directories as arguments.");
 const repoRoot = resolve(import.meta.dirname, "..");
@@ -22,18 +16,16 @@ const scratch = mkdtempSync(join(tmpdir(), "todos-session-differential-"));
 const restoreCopies: (() => void)[] = [];
 try {
   const before = join(scratch, "before");
-  archive(repoRoot, "origin/main", before);
+  archiveGitFiles(repoRoot, "origin/main", before);
   symlinkSync(join(repoRoot, "node_modules"), join(before, "node_modules"), "dir");
   execFileSync(join(repoRoot, "node_modules", ".bin", "tsc"), ["-p", before], { stdio: "pipe" });
   const nodeOnly = join(scratch, "bin");
   mkdirSync(nodeOnly);
   symlinkSync(process.execPath, join(nodeOnly, basename(process.execPath)));
   for (const [index, repo] of repos.entries()) {
-    const remote = execFileSync("git", ["-C", repo, "remote", "get-url", "origin"], { encoding: "utf8" }).trim();
-    assert.match(remote, /^https:\/\/github\.com\/unbraind\/pm-[a-z-]+(?:\.git)?$/);
-    const head = execFileSync("git", ["-C", repo, "rev-parse", "origin/main"], { encoding: "utf8" }).trim();
+    const { head } = publicFleetRef(repo);
     const copy = join(scratch, `fleet-${index}`);
-    archive(repo, "origin/main", copy, [".agents/pm"]);
+    archiveGitFiles(repo, "origin/main", copy, [".agents/pm"]);
     restoreCopies.push(readonlyValidationTree(copy));
     const initial = fingerprintValidationTree(copy).digest;
     const pmRoot = join(copy, ".agents", "pm");

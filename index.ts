@@ -209,55 +209,62 @@ function readStringOption(options: Record<string, unknown>, ...keys: string[]): 
   return undefined;
 }
 
-/**
- * Read and validate the import `--format` option (markdown | todotxt).
- * Defaults to markdown (current behaviour). Throws a USAGE CommandError on an
- * unrecognised value so typos fail loudly instead of silently importing nothing.
- */
+/** Resolve format aliases shared by import and export. */
+function sharedTodoFormat(raw: string): TodoImportFormat | undefined {
+  switch (raw.toLowerCase()) {
+    case "markdown": case "md": return "markdown";
+    case "todotxt": case "todo.txt": return "todotxt";
+    case "todojson": case "todo-json": case "todo": case "pi-todo": case "pi-todos": return "todojson";
+    case "jsonl": case "json-lines": case "jsonline": case "json-line": return "jsonl";
+    // Flat checkboxes share markdown's import grammar.
+    case "checkbox": case "checkbox-md": case "checkbox-markdown": return "checkbox";
+  }
+}
+
+/** Resolve the aliases supported exclusively by the grouped task-list exporter. */
+function isTaskListFormat(raw: string): boolean {
+  return ["tasklist", "task-list", "gfm"].includes(raw.toLowerCase());
+}
+
+/** Read the import format, preserving the original spelling in usage errors. */
 function readImportFormat(options: Record<string, unknown>): TodoImportFormat {
   const raw = readStringOption(options, "format");
   if (raw === undefined) return "markdown";
-  const v = raw.toLowerCase();
-  if (v === "markdown" || v === "md") return "markdown";
-  if (v === "todotxt" || v === "todo.txt") return "todotxt";
-  if (v === "todojson" || v === "todo-json" || v === "todo" || v === "pi-todo" || v === "pi-todos") {
-    return "todojson";
-  }
-  // JSON Lines: one PmItem-shaped JSON object per line. Round-trips the full
-  // pm item payload (id/status/type/priority/tags/deadline/…) without the
-  // section/group conventions of the markdown/tasklist formats.
-  if (v === "jsonl" || v === "json-lines" || v === "jsonline" || v === "json-line") {
-    return "jsonl";
-  }
-  // Flat checkbox markdown: `- [ ]`/`- [x]` lines only, no `# TODO` header and
-  // no `## Open`/`## Done` sections. The import grammar is identical to the
-  // default `markdown` parser, so `checkbox` is a pure export-side variant.
-  if (v === "checkbox" || v === "checkbox-md" || v === "checkbox-markdown") {
-    return "checkbox";
-  }
+  const format = sharedTodoFormat(raw);
+  if (format) return format;
   throw new CommandError(`Unknown --format '${raw}' (expected markdown|todotxt|todojson|jsonl|checkbox)`, EXIT_CODE.USAGE);
 }
 
-/**
- * Read and validate the export `--format` option (markdown | todotxt | tasklist).
- */
+/** Read the export format, which also allows the export-only task list. */
 function readExportFormat(options: Record<string, unknown>): TodoExportFormat {
   const raw = readStringOption(options, "format");
   if (raw === undefined) return "markdown";
-  const v = raw.toLowerCase();
-  if (v === "markdown" || v === "md") return "markdown";
-  if (v === "todotxt" || v === "todo.txt") return "todotxt";
-  if (v === "tasklist" || v === "task-list" || v === "gfm") return "tasklist";
-  if (v === "todojson" || v === "todo-json" || v === "todo" || v === "pi-todo" || v === "pi-todos") {
-    return "todojson";
-  }
-  if (v === "jsonl" || v === "json-lines" || v === "jsonline" || v === "json-line") {
-    return "jsonl";
-  }
-  if (v === "checkbox" || v === "checkbox-md" || v === "checkbox-markdown") {
-    return "checkbox";
-  }
+  if (isTaskListFormat(raw)) return "tasklist";
+  const format = sharedTodoFormat(raw);
+  if (format) return format;
   throw new CommandError(`Unknown --format '${raw}' (expected markdown|todotxt|tasklist|todojson|jsonl|checkbox)`, EXIT_CODE.USAGE);
+}
+
+/** Resolve the same positional file, file flag or glob for import and preflight. */
+function resolveTodoImportInputs(ctx: Pick<PreflightOverrideContext, "options" | "args" | "pm_root">): { files: string[]; glob?: string } {
+  const options = ctx.options ?? {};
+  const glob = readStringOption(options, "glob");
+  const fileArg = ctx.args?.[0] as string | undefined;
+  const fileOpt = readStringOption(options, "file");
+  if (glob) {
+    const files = resolveGlob(glob, process.cwd());
+    return { files: files.length === 0 && ctx.pm_root ? resolveGlob(glob, resolve(ctx.pm_root, "..")) : files, glob };
+  }
+  return { files: fileArg || fileOpt ? [resolve((fileArg ?? fileOpt) as string)] : [] };
+}
+
+/** Return fresh flag descriptors for TODO commands that take a source file. */
+function todoFileFlag(flag: "file" | "format" | "mapping") {
+  return {
+    file: { long: "--file", value_name: "path", description: "Path to the TODO file (alternative to the positional argument)" },
+    format: { long: "--format", value_name: "fmt", description: "File format: markdown (default), todotxt, todojson, jsonl, or checkbox" },
+    mapping: { long: "--todotxt-mapping", value_name: "mode", description: "todo.txt mapping: tags (default, lossy) | fidelity (retain ordered source tokens)" },
+  }[flag];
 }
 
 /** Read the shared SDK/CLI todo.txt mapping policy; reject unknown modes. */
@@ -1597,22 +1604,29 @@ export function groupItems(items: PmItem[], groupBy: string, registry: RuntimeSt
   return headings.map((h) => ({ heading: h, items: buckets.get(h)! }));
 }
 
+/** Format one checkbox row, retaining its provenance comment and optional metadata. */
+function renderCheckboxRow(item: PmItem, metadata: boolean, priorityMap: PriorityMapScheme, registry: RuntimeStatusRegistry): string {
+  const check = mapPmStatusToChecked(item.status, registry) ? "x" : " ";
+  return `- [${check}] ${item.title}${metadata ? markdownMetadataSuffix(item, priorityMap) : ""} <!-- ${item.id} -->`;
+}
+
+/** Append the same heading and checkbox layout to both sectioned exports. */
+function appendCheckboxGroups(lines: string[], groups: ItemGroup[], metadata: boolean, priorityMap: PriorityMapScheme, registry: RuntimeStatusRegistry): void {
+  for (const group of groups) {
+    lines.push(`## ${group.heading}`, "");
+    for (const item of group.items) lines.push(renderCheckboxRow(item, metadata, priorityMap, registry));
+    lines.push("");
+  }
+}
+
 /**
  * Render pm items as a GitHub-flavored task list grouped into `## <heading>`
  * sections. Configured terminal items become `- [x]`, everything else `- [ ]`.
  * A trailing `<!-- id -->` comment preserves the pm id for round-trips.
  */
 export function renderTaskList(items: PmItem[], groupBy: string, metadata = false, priorityMap: PriorityMapScheme = "number", registry: RuntimeStatusRegistry = DEFAULT_STATUS_REGISTRY): string {
-  const groups = groupItems(items, groupBy, registry);
   const lines: string[] = [];
-  for (const group of groups) {
-    lines.push(`## ${group.heading}`, "");
-    for (const item of group.items) {
-      const check = mapPmStatusToChecked(item.status, registry) ? "x" : " ";
-      lines.push(`- [${check}] ${item.title}${metadata ? markdownMetadataSuffix(item, priorityMap) : ""} <!-- ${item.id} -->`);
-    }
-    lines.push("");
-  }
+  appendCheckboxGroups(lines, groupItems(items, groupBy, registry), metadata, priorityMap, registry);
   return lines.join("\n").trimEnd() + "\n";
 }
 
@@ -1626,10 +1640,7 @@ export function renderTaskList(items: PmItem[], groupBy: string, metadata = fals
  */
 export function renderCheckboxMarkdown(items: PmItem[], metadata = false, priorityMap: PriorityMapScheme = "number", registry: RuntimeStatusRegistry = DEFAULT_STATUS_REGISTRY): string {
   const lines: string[] = [];
-  for (const item of items) {
-    const check = mapPmStatusToChecked(item.status, registry) ? "x" : " ";
-    lines.push(`- [${check}] ${item.title}${metadata ? markdownMetadataSuffix(item, priorityMap) : ""} <!-- ${item.id} -->`);
-  }
+  for (const item of items) lines.push(renderCheckboxRow(item, metadata, priorityMap, registry));
   return lines.length === 0 ? "" : lines.join("\n") + "\n";
 }
 
@@ -1781,6 +1792,17 @@ export function validateTodoFile(
 // echoed to stderr so they remain visible.
 // ---------------------------------------------------------------------------
 
+/** Read a TODO file and translate I/O errors into the command's existing exit codes. */
+function readTodoFile(path: string, failure: string, resolvePath = false): string {
+  try {
+    return readFileSync(resolvePath ? resolve(path) : path, "utf-8");
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const exitCode = /ENOENT|no such file/i.test(msg) ? EXIT_CODE.NOT_FOUND : EXIT_CODE.GENERIC_FAILURE;
+    throw new CommandError(`${failure} ${path}: ${msg}`, exitCode);
+  }
+}
+
 /**
  * Validate the syntax of every file about to be imported, BEFORE touching the
  * pm store. Throws a CommandError on the first file containing structural
@@ -1791,14 +1813,7 @@ export function preflightValidateImportFiles(
   format: TodoImportFormat,
 ): void {
   for (const file of files) {
-    let content: string;
-    try {
-      content = readFileSync(file, "utf-8");
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      const exitCode = /ENOENT|no such file/i.test(msg) ? EXIT_CODE.NOT_FOUND : EXIT_CODE.GENERIC_FAILURE;
-      throw new CommandError(`Preflight: cannot read ${file}: ${msg}`, exitCode);
-    }
+    const content = readTodoFile(file, "Preflight: cannot read");
 
     const { issues } = validateTodoFile(content, format);
     const errors = issues.filter((i) => i.severity === "error");
@@ -1911,6 +1926,19 @@ async function todoRuntime(ctx: CommandHandlerContext | ImportExportContext): Pr
   return {
     client: ctx.sdk?.client ?? new PmClient({ pmRoot: ctx.pm_root, cwd: process.cwd(), author: readStringOption(ctx.options, "author") ?? process.env.PM_AUTHOR }),
     registry: resolveRuntimeStatusRegistry(settings.schema),
+  };
+}
+
+/** Read the options that describe the items imported by both import and sync. */
+function readImportItemOptions(options: Record<string, unknown>) {
+  return {
+    itemType: readStringOption(options, "type") ?? "Task",
+    closedAs: readStringOption(options, "closed-as", "closedAs") ?? "closed",
+    openAs: readStringOption(options, "status"),
+    priority: readStringOption(options, "priority"),
+    section: readStringOption(options, "section"),
+    extraTags: (readStringOption(options, "tags") ?? "").split(",").map(tag => tag.trim()).filter(Boolean),
+    sectionTags: options["sectionTags"] !== false && options["section-tags"] !== false,
   };
 }
 
@@ -2365,14 +2393,7 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
   // Read and filter every source before resolving or mutating any item.
   const parsedFiles: NormalizedTodo[][] = [];
   for (const file of opts.files) {
-    let md: string;
-    try {
-      md = readFileSync(file, "utf-8");
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      const exitCode = /ENOENT|no such file/i.test(msg) ? EXIT_CODE.NOT_FOUND : EXIT_CODE.GENERIC_FAILURE;
-      throw new CommandError(`Failed to read file ${file}: ${msg}`, exitCode);
-    }
+    const md = readTodoFile(file, "Failed to read file");
 
     let todos = parseFileToNormalized(md, file, opts.format, opts.todoTxtMapping, opts.registry);
     if (opts.section && opts.format === "markdown") {
@@ -2624,6 +2645,18 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
 // Shared export core (used by `todos export` command + `todos` exporter)
 // ---------------------------------------------------------------------------
 
+/** Parse presentation flags in the same order for sync and standalone export. */
+function readExportPresentation(options: Record<string, unknown>) {
+  return {
+    todoTxtMapping: readTodoTxtMapping(options),
+    groupBy: readGroupBy(options),
+    sort: readSort(options),
+    metadata: readBoolOption(options, "metadata", "include-metadata", "includeMetadata"),
+    priorityMap: readPriorityMap(options),
+    reverse: readBoolOption(options, "reverse"),
+  };
+}
+
 interface TodoExportOptions extends TodoRuntime {
   statusFilter?: string;
   typeFilter?: string;
@@ -2724,14 +2757,7 @@ export function renderGroupedMarkdown(items: PmItem[], groupBy: string, nowIso: 
     `<!-- Exported from pm-cli on ${nowIso} -->`,
     "",
   ];
-  for (const group of groupItems(items, groupBy, registry)) {
-    lines.push(`## ${group.heading}`, "");
-    for (const item of group.items) {
-      const check = mapPmStatusToChecked(item.status, registry) ? "x" : " ";
-      lines.push(`- [${check}] ${item.title}${metadata ? markdownMetadataSuffix(item, priorityMap) : ""} <!-- ${item.id} -->`);
-    }
-    lines.push("");
-  }
+  appendCheckboxGroups(lines, groupItems(items, groupBy, registry), metadata, priorityMap, registry);
   return lines.join("\n");
 }
 
@@ -2934,14 +2960,7 @@ export default defineExtension({
           );
         }
 
-        let content: string;
-        try {
-          content = readFileSync(resolve(filePath), "utf-8");
-        } catch (err: unknown) {
-          const msg = err instanceof Error ? err.message : String(err);
-          const exitCode = /ENOENT|no such file/i.test(msg) ? EXIT_CODE.NOT_FOUND : EXIT_CODE.GENERIC_FAILURE;
-          throw new CommandError(`Failed to read file ${filePath}: ${msg}`, exitCode);
-        }
+        const content = readTodoFile(filePath, "Failed to read file", true);
 
         const { issues, taskCount } = validateTodoFile(content, format);
         const errors = issues.filter((i) => i.severity === "error");
@@ -3053,9 +3072,9 @@ export default defineExtension({
         { name: "file", required: false, description: "Path to the TODO file to sync (or use --file)" },
       ],
       flags: [
-        { long: "--file", value_name: "path", description: "Path to the TODO file (alternative to the positional argument)" },
-        { long: "--format", value_name: "fmt", description: "File format: markdown (default), todotxt, todojson, jsonl, or checkbox" },
-        { long: "--todotxt-mapping", value_name: "mode", description: "todo.txt mapping: tags (default, lossy) | fidelity (retain ordered source tokens)" },
+        todoFileFlag("file"),
+        todoFileFlag("format"),
+        todoFileFlag("mapping"),
         { long: "--type", value_name: "type", description: "Item type for newly created items (default: Task)" },
         { long: "--closed-as", value_name: "status", description: "Status for checked items (default: closed)" },
         { long: "--status", value_name: "status", description: "Status for open/unchecked items (default: open)" },
@@ -3088,27 +3107,17 @@ export default defineExtension({
         // A single --format drives both directions. `tasklist` is export-only
         // (no import grammar), so reject it explicitly with a clear message.
         const formatRaw = readStringOption(ctx.options, "format");
-        if (formatRaw) {
-          const v = formatRaw.toLowerCase();
-          if (v === "tasklist" || v === "task-list" || v === "gfm") {
-            throw new CommandError(
-              "todos sync does not support --format tasklist (tasklist is export-only; use markdown, todotxt, todojson, jsonl, or checkbox)",
-              EXIT_CODE.USAGE,
-            );
-          }
+        if (formatRaw && isTaskListFormat(formatRaw)) {
+          throw new CommandError(
+            "todos sync does not support --format tasklist (tasklist is export-only; use markdown, todotxt, todojson, jsonl, or checkbox)",
+            EXIT_CODE.USAGE,
+          );
         }
         const importFormat = readImportFormat(ctx.options);
         const exportFormat: TodoExportFormat =
           importFormat === "checkbox" ? "checkbox" : importFormat;
 
-        const itemType = readStringOption(ctx.options, "type") ?? "Task";
-        const closedAs = readStringOption(ctx.options, "closed-as", "closedAs") ?? "closed";
-        const openAs = readStringOption(ctx.options, "status");
-        const priority = readStringOption(ctx.options, "priority");
-        const section = readStringOption(ctx.options, "section");
-        const extraTags = (readStringOption(ctx.options, "tags") ?? "")
-          .split(",").map((t) => t.trim()).filter(Boolean);
-        const sectionTags = ctx.options["sectionTags"] !== false && ctx.options["section-tags"] !== false;
+        const itemOptions = readImportItemOptions(ctx.options);
         const dryRun = readBoolOption(ctx.options, "dry-run", "dryRun");
         const allowEmpty = readBoolOption(ctx.options, "allow-empty", "allowEmpty");
         // In sync, --status maps unchecked source rows and --type supplies the
@@ -3119,27 +3128,14 @@ export default defineExtension({
 
         // Preserve the original bytes for the destructive-empty guard below.
         // The syntax gate still runs before any pm-store write.
-        let originalContent: string;
-        try {
-          originalContent = readFileSync(filePath, "utf-8");
-        } catch (err: unknown) {
-          const msg = err instanceof Error ? err.message : String(err);
-          const exitCode = /ENOENT|no such file/i.test(msg) ? EXIT_CODE.NOT_FOUND : EXIT_CODE.GENERIC_FAILURE;
-          throw new CommandError(`Failed to read sync file ${filePath}: ${msg}`, exitCode);
-        }
+        const originalContent = readTodoFile(filePath, "Failed to read sync file");
         preflightValidateImportFiles([filePath], importFormat);
 
         const runtime = await todoRuntime(ctx);
         const importResult = await runTodoImport({
           ...runtime,
           files: [filePath],
-          itemType,
-          closedAs,
-          openAs,
-          priority,
-          extraTags,
-          section,
-          sectionTags,
+          ...itemOptions,
           dryRun,
           pmRoot: ctx.pm_root,
           format: importFormat,
@@ -3172,12 +3168,7 @@ export default defineExtension({
             typeFilter: syncFilter?.type,
             pmRoot: ctx.pm_root,
             format: exportFormat,
-            todoTxtMapping: readTodoTxtMapping(ctx.options),
-            groupBy: readGroupBy(ctx.options),
-            sort: readSort(ctx.options),
-            metadata: readBoolOption(ctx.options, "metadata", "include-metadata", "includeMetadata"),
-            priorityMap: readPriorityMap(ctx.options),
-            reverse: readBoolOption(ctx.options, "reverse"),
+            ...readExportPresentation(ctx.options),
           }));
         } catch (error) {
           // With nothing dropped there is no report to protect, so the export
@@ -3276,37 +3267,20 @@ export default defineExtension({
     /** Import through the native file/glob pipeline for both registered names. */
     const importTodos = async (ctx: ImportExportContext) => {
       const dryRun = readBoolOption(ctx.options, "dry-run", "dryRun");
-      const glob = readStringOption(ctx.options, "glob");
-      const fileArg = (ctx.args && ctx.args[0]) as string | undefined;
-      const fileOpt = readStringOption(ctx.options, "file");
-
-      let files: string[];
+      const { files, glob } = resolveTodoImportInputs(ctx);
       if (glob) {
-        files = resolveGlob(glob, process.cwd());
-        if (files.length === 0 && ctx.pm_root) {
-          files = resolveGlob(glob, resolve(ctx.pm_root, ".."));
-        }
         if (files.length === 0) {
           throw new CommandError(`No files matched glob: ${glob}`, EXIT_CODE.NOT_FOUND);
         }
         console.error(`Matched ${files.length} file(s) for glob '${glob}'.`);
-      } else if (fileArg || fileOpt) {
-        files = [resolve((fileArg ?? fileOpt) as string)];
-      } else {
+      } else if (files.length === 0) {
         throw new CommandError(
           "Usage: pm todos import <file> [--glob <pattern>] [--section <name>] [--closed-as <status>] [--dry-run]",
           EXIT_CODE.USAGE,
         );
       }
 
-      const itemType = readStringOption(ctx.options, "type") ?? "Task";
-      const closedAs = readStringOption(ctx.options, "closed-as", "closedAs") ?? "closed";
-      const openAs = readStringOption(ctx.options, "status");
-      const priority = readStringOption(ctx.options, "priority");
-      const section = readStringOption(ctx.options, "section");
-      const extraTags = (readStringOption(ctx.options, "tags") ?? "")
-        .split(",").map((t) => t.trim()).filter(Boolean);
-      const sectionTags = ctx.options["sectionTags"] !== false && ctx.options["section-tags"] !== false;
+      const itemOptions = readImportItemOptions(ctx.options);
       const format = readImportFormat(ctx.options);
       const upsert = readBoolOption(ctx.options, "upsert") || format === "todojson";
       const importFilter = parseFilterExpression(readStringOption(ctx.options, "filter"));
@@ -3320,13 +3294,7 @@ export default defineExtension({
       const { imported, skipped, updated, previews, dropped } = await runTodoImport({
         ...await todoRuntime(ctx),
         files,
-        itemType,
-        closedAs,
-        openAs,
-        priority,
-        extraTags,
-        section,
-        sectionTags,
+        ...itemOptions,
         dryRun,
         pmRoot: ctx.pm_root,
         format,
@@ -3384,10 +3352,10 @@ export default defineExtension({
         { name: "file", required: false, description: "Path to the TODO file to import (or use --file/--glob)" },
       ],
       flags: [
-        { long: "--file", value_name: "path", description: "Path to the TODO file (alternative to the positional argument)" },
+        todoFileFlag("file"),
         { long: "--glob", value_name: "pattern", description: "Import every file matching this glob pattern" },
-        { long: "--format", value_name: "fmt", description: "File format: markdown (default), todotxt, todojson, jsonl, or checkbox" },
-        { long: "--todotxt-mapping", value_name: "mode", description: "todo.txt mapping: tags (default, lossy) | fidelity (retain ordered source tokens)" },
+        todoFileFlag("format"),
+        todoFileFlag("mapping"),
         { long: "--type", value_name: "type", description: "Item type for newly created items (default: Task)" },
         { long: "--closed-as", value_name: "status", description: "Status for checked/closed items (default: closed)" },
         { long: "--status", value_name: "status", description: "Status for open/unchecked items (default: open)" },
@@ -3417,12 +3385,7 @@ export default defineExtension({
         typeFilter: filter.type,
         pmRoot: ctx.pm_root,
         format: readExportFormat(ctx.options),
-        todoTxtMapping: readTodoTxtMapping(ctx.options),
-        groupBy: readGroupBy(ctx.options),
-        sort: readSort(ctx.options),
-        metadata: readBoolOption(ctx.options, "metadata", "include-metadata", "includeMetadata"),
-        priorityMap: readPriorityMap(ctx.options),
-        reverse: readBoolOption(ctx.options, "reverse"),
+        ...readExportPresentation(ctx.options),
       });
 
       if (count === 0) {
@@ -3452,7 +3415,7 @@ export default defineExtension({
       flags: [
         { long: "--output", value_name: "path", description: "Write the export to this file (default: stdout)" },
         { long: "--format", value_name: "fmt", description: "Output format: markdown (default), todotxt, tasklist, todojson, jsonl, or checkbox" },
-        { long: "--todotxt-mapping", value_name: "mode", description: "todo.txt mapping: tags (default, lossy) | fidelity (retain ordered source tokens)" },
+        todoFileFlag("mapping"),
         { long: "--status", value_name: "status", description: "Only export items with this status" },
         { long: "--type", value_name: "type", description: "Only export items of this type" },
         { long: "--filter", value_name: "expr", description: "Only export items matching status/type (e.g. status=open,type=Task)" },
@@ -3513,18 +3476,7 @@ export default defineExtension({
         };
 
         // Resolve the input file(s) exactly as the import handler does.
-        const glob = readStringOption(ctx.options ?? {}, "glob");
-        const fileArg = (ctx.args && ctx.args[0]) as string | undefined;
-        const fileOpt = readStringOption(ctx.options ?? {}, "file");
-        let files: string[] = [];
-        if (glob) {
-          files = resolveGlob(glob, process.cwd());
-          if (files.length === 0 && ctx.pm_root) {
-            files = resolveGlob(glob, resolve(ctx.pm_root, ".."));
-          }
-        } else if (fileArg || fileOpt) {
-          files = [resolve((fileArg ?? fileOpt) as string)];
-        }
+        const { files } = resolveTodoImportInputs(ctx);
         if (files.length === 0) return passthrough; // usage error surfaces in the handler
 
         const format = readImportFormat(ctx.options ?? {});

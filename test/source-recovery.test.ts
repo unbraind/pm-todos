@@ -1,25 +1,16 @@
 /** Native-history recovery properties, independent of git and serialized output format. */
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
+import { plainTracker } from "./support/workspaces.ts";
 import * as core from "@unbrained/pm-cli/sdk";
 import { applyTodoSourceSelection as apply, exportTodoSourceSelection as checkout } from "../index.ts";
 import { interruptSourceRollback, type SourceRollbackBoundary } from "../scripts/source-recovery-fixture.ts";
 
 /** A real tracker with an unselected related row and no git executable on PATH. */
 async function fixture(t: test.TestContext, count: number) {
-  const root = mkdtempSync(join(tmpdir(), "todos-rollback-")), pmRoot = join(root, "tracker"), bin = join(root, "bin");
-  mkdirSync(bin); symlinkSync(process.execPath, join(bin, "node"));
-  const previousPath = process.env.PATH, previousCeiling = process.env.GIT_CEILING_DIRECTORIES;
-  process.env.PATH = bin; process.env.GIT_CEILING_DIRECTORIES = dirname(root);
-  t.after(() => {
-    if (previousPath === undefined) delete process.env.PATH; else process.env.PATH = previousPath;
-    if (previousCeiling === undefined) delete process.env.GIT_CEILING_DIRECTORIES; else process.env.GIT_CEILING_DIRECTORIES = previousCeiling;
-    rmSync(root, { recursive: true, force: true });
-  });
-  await core.init(undefined, {}, { pmRoot, cwd: root, noExtensions: true });
+  const { pmRoot } = await plainTracker(t, "todos-rollback-", "node-only");
   const client = new core.PmClient({ pmRoot, author: "selection-test" });
   const statuses = ["recovery-review", "recovery-wait", "recovery-accepted", "recovery-retired"];
   if (count === 3) for (const [index, role] of [["active"], ["blocked"], ["terminal", "terminal_done"], ["terminal", "terminal_canceled"]].entries()) await client.schemaAddStatus(statuses[index], { role });
@@ -45,6 +36,44 @@ const fieldAttacks = [
   ["todos_kv", { peer: "changed" }], ["todos_todotxt", "Peer raw tokens"], ["todos_source_file", "peer.txt"],
 ] as const;
 
+/** Read a selected row's native history via the installed host. */
+function historyFor(f: Awaited<ReturnType<typeof fixture>>, index: number) {
+  const id = f.ids[index];
+  return core.readHistoryEntries(core.getHistoryPath(f.pmRoot, id), id);
+}
+
+/** Seed the rollback state common to tests that edit a compensated row. */
+async function compensatedFixture(t: test.TestContext) {
+  const f = await fixture(t, 2);
+  await interruptSourceRollback(apply, f.pmRoot, f.exported.manifest, f.exported.files, { sdk: core, point: "step_compensated" });
+  return f;
+}
+
+/** Submit reviewed files through the same author context for preview and replay. */
+function attemptRecovery(f: Awaited<ReturnType<typeof fixture>>, options: Partial<Parameters<typeof apply>[3]> = {}) {
+  return apply(f.pmRoot, f.exported.manifest, f.exported.files, { author: "selection-test", ...options });
+}
+
+/** Read the persisted history bytes, including all intervening revisions. */
+function historyStreams(f: Awaited<ReturnType<typeof fixture>>): string[] {
+  return f.ids.map(id => readFileSync(core.getHistoryPath(f.pmRoot, id), "utf8"));
+}
+
+/** Compare persisted state and history with an independent before snapshot. */
+async function assertUnchanged(f: Awaited<ReturnType<typeof fixture>>, before: Awaited<ReturnType<typeof values>>, streams: string[]): Promise<void> {
+  assert.deepEqual(historyStreams(f), streams);
+  assert.deepEqual(await values(f), before);
+}
+
+/** A foreign revision must be refused and left intact. */
+async function assertStaleRecovery(f: Awaited<ReturnType<typeof fixture>>, before: Awaited<ReturnType<typeof values>>) {
+  const refused = await attemptRecovery(f);
+  assert.equal(refused.ok, false);
+  assert.equal(refused.refusals[0].code, "stale_revision");
+  assert.deepEqual(await values(f), before);
+  return refused;
+}
+
 /** A peer can copy a genuine transaction marker; native state and history remain the evidence. */
 async function forgedForward(f: Awaited<ReturnType<typeof fixture>>, field: string, value: unknown) {
   const id = f.exported.manifest.sources.flatMap(source => source.rows).at(-1)!.id;
@@ -63,19 +92,17 @@ async function forgedForward(f: Awaited<ReturnType<typeof fixture>>, field: stri
 
 /** Both preview and retry must refuse without overwriting any selected or unselected native value. */
 async function rejectsForeignForward(f: Awaited<ReturnType<typeof fixture>>) {
-  const before = await values(f), streams = f.ids.map(id => readFileSync(core.getHistoryPath(f.pmRoot, id), "utf8"));
+  const before = await values(f), streams = historyStreams(f);
   for (const dryRun of [true, false]) {
-    const result = await apply(f.pmRoot, f.exported.manifest, f.exported.files, { author: "selection-test", dryRun, commit: f.commit });
-    for (const [index, id] of f.ids.entries()) assert.equal(readFileSync(core.getHistoryPath(f.pmRoot, id), "utf8"), streams[index]);
-    assert.deepEqual(await values(f), before);
+    const result = await attemptRecovery(f, { dryRun, commit: f.commit });
+    await assertUnchanged(f, before, streams);
     assert.equal(result.ok, false, JSON.stringify(result));
     assert.equal(result.refusals[0].code, "stale_revision"); assert.equal(result.applied, 0);
   }
 }
 
 test("two-row recovery refuses foreign ownership under its earlier apply marker", async t => {
-  const f = await fixture(t, 2);
-  await interruptSourceRollback(apply, f.pmRoot, f.exported.manifest, f.exported.files, { sdk: core, point: "step_compensated" });
+  const f = await compensatedFixture(t);
   await forgedForward(f, "todos_source_file", "peer.txt");
   await rejectsForeignForward(f);
 });
@@ -83,7 +110,7 @@ test("two-row recovery refuses foreign ownership under its earlier apply marker"
 for (const point of ["prepared", "step_applied", "step_recorded"] as const) {
   test("pending forward ownership is revalidated inside the selection lease at " + point, async t => {
     const f = await fixture(t, 2), before = await values(f), target = f.ids[1];
-    const originalHistory = await core.readHistoryEntries(core.getHistoryPath(f.pmRoot, f.ids[0]), f.ids[0]);
+    const originalHistory = await historyFor(f, 0);
     let injected = false, foreign: unknown, foreignHistory = "";
     const result = await apply(f.pmRoot, f.exported.manifest, f.exported.files, { author: "selection-test",
       async onTransition(context) {
@@ -102,7 +129,7 @@ for (const point of ["prepared", "step_applied", "step_recorded"] as const) {
     assert.equal(readFileSync(core.getHistoryPath(f.pmRoot, target), "utf8"), foreignHistory);
     const after = await values(f);
     assert.deepEqual(after[0], before[0]); assert.deepEqual(after[2], before[2]);
-    const history = await core.readHistoryEntries(core.getHistoryPath(f.pmRoot, f.ids[0]), f.ids[0]);
+    const history = await historyFor(f, 0);
     assert.deepEqual(history.slice(originalHistory.length).map(entry => entry.message?.split(":").at(-1)), point === "prepared" ? [] : ["apply", "compensate"]);
     assert.equal(result.ok, false); assert.equal(result.refusals[0].code, "stale_revision"); assert.equal(result.applied, 0);
   });
@@ -154,10 +181,9 @@ test("compensation intent refuses journal values that differ from the exported n
   const saved = JSON.parse(readFileSync(path, "utf8")) as { compensationData: Record<string, Record<string, unknown>> };
   saved.compensationData[f.selected[1]].todos_source_file = "peer.txt";
   writeFileSync(path, JSON.stringify(saved));
-  const before = await values(f), streams = f.ids.map(id => readFileSync(core.getHistoryPath(f.pmRoot, id), "utf8"));
-  const result = await apply(f.pmRoot, f.exported.manifest, f.exported.files, { author: "selection-test" });
-  for (const [index, id] of f.ids.entries()) assert.equal(readFileSync(core.getHistoryPath(f.pmRoot, id), "utf8"), streams[index]);
-  assert.deepEqual(await values(f), before);
+  const before = await values(f), streams = historyStreams(f);
+  const result = await attemptRecovery(f);
+  await assertUnchanged(f, before, streams);
   assert.equal(result.ok, false); assert.equal(result.refusals[0].code, "apply_failed");
 });
 
@@ -173,16 +199,13 @@ test("a coordinator completing only a subset cannot produce an ok selection rece
 
 for (const forged of ["compensation_values", "intervening_revision"] as const) {
   test(`rollback recovery rejects a matching marker with ${forged}`, async t => {
-    const f = await fixture(t, 2);
-    await interruptSourceRollback(apply, f.pmRoot, f.exported.manifest, f.exported.files, { sdk: core, point: "step_compensated" });
-    const history = await core.readHistoryEntries(core.getHistoryPath(f.pmRoot, f.ids[0]), f.ids[0]);
+    const f = await compensatedFixture(t);
+    const history = await historyFor(f, 0);
     const compensate = history.at(-1)!.message!.replace(/:apply$/, ":compensate");
     if (forged === "intervening_revision") await f.client.update(f.ids[0], { description: "Intervening peer revision", message: "Foreign transition" });
     await f.client.update(f.ids[0], { title: "Peer title must survive", message: compensate });
     const before = await values(f);
-    const refused = await apply(f.pmRoot, f.exported.manifest, f.exported.files, { author: "selection-test" });
-    assert.equal(refused.ok, false); assert.equal(refused.refusals[0].code, "stale_revision");
-    assert.deepEqual(await values(f), before);
+    await assertStaleRecovery(f, before);
   });
 }
 /** Compare complete item values read through the SDK; only native update time is volatile. */
@@ -209,7 +232,7 @@ for (const count of [2, 3]) {
   for (const { point, occurrence } of cases) {
     test(`rollback recovery resumes ${point} ${occurrence} of ${count} rows`, async t => {
       const f = await fixture(t, count), before = await values(f);
-      const originalHistory = f.ids.map(id => readFileSync(core.getHistoryPath(f.pmRoot, id), "utf8"));
+      const originalHistory = historyStreams(f);
       const crashed = await interruptSourceRollback(apply, f.pmRoot, f.exported.manifest, f.exported.files, { sdk: core, point, occurrence, commit: f.commit });
       assert.ok(crashed.transaction);
       assert.equal(journal(f.pmRoot, crashed.transaction).status, point === "compensated" ? "compensated" : "compensating");
@@ -244,7 +267,7 @@ test("rollback recovery tolerates repeated interruptions without discarding any 
   for (const point of ["step_compensated", "step_compensating", "compensated"] as const) {
     await interruptSourceRollback(apply, f.pmRoot, f.exported.manifest, f.exported.files, { sdk: core, point });
   }
-  const recovered = await apply(f.pmRoot, f.exported.manifest, f.exported.files, { author: "selection-test" });
+  const recovered = await attemptRecovery(f);
   assert.equal(recovered.ok, true, JSON.stringify(recovered));
   for (const id of f.selected) assert.deepEqual((await core.readHistoryEntries(core.getHistoryPath(f.pmRoot, id), id)).slice(1).map(entry => entry.message?.split(":").at(-1)), ["apply", "compensate", "apply", "compensate", "apply", "compensate", "apply"]);
 });
@@ -252,15 +275,13 @@ test("rollback recovery tolerates repeated interruptions without discarding any 
 for (const selectedIndex of [0, 1]) {
   for (const copiedMarker of [false, true]) {
     test(`rollback recovery refuses a peer revision on row ${selectedIndex}, copied marker ${copiedMarker}`, async t => {
-      const f = await fixture(t, 2);
-      await interruptSourceRollback(apply, f.pmRoot, f.exported.manifest, f.exported.files, { sdk: core, point: "step_compensated" });
-      const history = await core.readHistoryEntries(core.getHistoryPath(f.pmRoot, f.ids[selectedIndex]), f.ids[selectedIndex]);
+      const f = await compensatedFixture(t);
+      const history = await historyFor(f, selectedIndex);
       await f.client.update(f.ids[selectedIndex], { description: "Peer revision must survive", message: copiedMarker ? history.at(-1)?.message : "Peer edit" });
-      const before = await values(f), streams = f.ids.map(id => readFileSync(core.getHistoryPath(f.pmRoot, id), "utf8"));
-      const refused = await apply(f.pmRoot, f.exported.manifest, f.exported.files, { author: "selection-test" });
-      assert.equal(refused.ok, false); assert.equal(refused.refusals[0].code, "stale_revision"); assert.equal(refused.applied, 0);
-      assert.deepEqual(await values(f), before);
-      for (const [index, id] of f.ids.entries()) assert.equal(readFileSync(core.getHistoryPath(f.pmRoot, id), "utf8"), streams[index]);
+      const before = await values(f), streams = historyStreams(f);
+      const refused = await assertStaleRecovery(f, before);
+      assert.equal(refused.applied, 0);
+      assert.deepEqual(historyStreams(f), streams);
     });
   }
 }

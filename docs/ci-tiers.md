@@ -8,7 +8,7 @@ the quick tier; pushes to main start deep validation instead.
 | --- | --- | --- | --- | --- |
 | npm ci / merge-driver prepare / pinned pm-github install / strict health | yes | yes | yes | yes |
 | Build + tests | quick | quick coverage | identity audit | full npm + Bun |
-| Typecheck, docstrings | — | yes | — | full npm + Bun |
+| Typecheck, canonical ESLint and duplication, docstrings | — | yes | — | full npm + Bun |
 | Coverage, unchanged 97% lines / 93% branches / 98% functions | — | quick | — | full npm + Bun |
 | Certified whole-corpus reader acceptance | — | yes | — | full npm + Bun |
 | Production audit | — | yes | — | full npm + Bun |
@@ -18,8 +18,10 @@ the quick tier; pushes to main start deep validation instead.
 | Bun package graph install smoke | — | yes | — | yes |
 | CodeQL, separate workflow | matching paths | matching paths | executable files only | main matching paths + Monday 04:31 UTC |
 
-There is no standalone lint, duplication or privacy script. Identity auditing
-checks added lines and commit identities, including docs and tracker files.
+The release gate runs `npm run lint` and then `npm run duplication` after
+typecheck. Both launchers use the canonical pm-ops policy. Duplication is gated
+at 0% with a 50-token minimum. Identity auditing checks added lines and commit
+identities, including docs and tracker files. There is no separate privacy script.
 Package dry-run builds and lists the shipped documentation. The canonical-reader
 acceptance creates a synthetic tracker and does not consume repository docs.
 Executable tracker and documentation files take the code path and remain

@@ -71,6 +71,14 @@ test("SDK adoption blocker: matching title alone misses a concurrent source conf
   assert.equal(item.todos_todotxt, "(C) Original note:concurrent");
 });
 
+/** A damaged session must not write even when the editor change is independent. */
+async function assertWriteRefused(pmRoot: string, exported: Awaited<ReturnType<typeof exportTodoEditingSession>>, text: string): Promise<void> {
+  const receipt = await applyTodoEditingSession(pmRoot, exported.session, text, { author: "test-agent" });
+  assert.equal(receipt.ok, false);
+  assert.equal(receipt.applied, 0);
+  assert.equal(receipt.refusals[0].code, "write_failed");
+}
+
 test("session apply detects corrupt history after the SDK event cache is primed", async t => {
   const { pmRoot, id, history } = await fixture(t);
   const exported = await exportTodoEditingSession(pmRoot);
@@ -83,10 +91,7 @@ test("session apply detects corrupt history after the SDK event cache is primed"
   writeFileSync(history, entries.join("\n") + "\n");
   const corrupted = readFileSync(history, "utf8");
   const before = (await get(id, {}, { pmRoot })).item;
-  const receipt = await applyTodoEditingSession(pmRoot, exported.session, exported.text.replace("Original", "Edited"), { author: "test-agent" });
-  assert.equal(receipt.ok, false);
-  assert.equal(receipt.applied, 0);
-  assert.equal(receipt.refusals[0].code, "write_failed");
+  await assertWriteRefused(pmRoot, exported, exported.text.replace("Original", "Edited"));
   assert.deepEqual((await get(id, {}, { pmRoot })).item, before);
   assert.equal(readFileSync(history, "utf8"), corrupted);
 });
@@ -99,10 +104,7 @@ test("session apply verifies the locked item against history before merging an i
   const drifted = readFileSync(located.itemPath, "utf8").replace("Original", "Drifted");
   writeFileSync(located.itemPath, drifted);
   const before = readFileSync(history, "utf8");
-  const receipt = await applyTodoEditingSession(pmRoot, exported.session, exported.text.replace("(C)", "(A)"), { author: "test-agent" });
-  assert.equal(receipt.ok, false);
-  assert.equal(receipt.applied, 0);
-  assert.equal(receipt.refusals[0].code, "write_failed");
+  await assertWriteRefused(pmRoot, exported, exported.text.replace("(C)", "(A)"));
   assert.equal(readFileSync(located.itemPath, "utf8"), drifted);
   assert.equal(readFileSync(history, "utf8"), before);
 });
@@ -116,10 +118,7 @@ for (const damage of ["missing", "empty", "invalid_json"] as const) {
     const before = readFileSync(located.itemPath, "utf8");
     if (damage === "missing") rmSync(history);
     else writeFileSync(history, damage === "empty" ? "" : "{broken\n");
-    const receipt = await applyTodoEditingSession(pmRoot, exported.session, exported.text.replace("Original", "Edited"), { author: "test-agent" });
-    assert.equal(receipt.ok, false);
-    assert.equal(receipt.applied, 0);
-    assert.equal(receipt.refusals[0].code, "write_failed");
+    await assertWriteRefused(pmRoot, exported, exported.text.replace("Original", "Edited"));
     assert.equal(readFileSync(located.itemPath, "utf8"), before);
     if (damage === "missing") assert.throws(() => readFileSync(history), { code: "ENOENT" });
     else assert.equal(readFileSync(history, "utf8"), damage === "empty" ? "" : "{broken\n");
