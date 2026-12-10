@@ -2,12 +2,17 @@ id: pm-todos-shared-changelog-date
 title: Use pm-ops' shared changelog date verifier export
 description: Adopt the shared release-changelog-date export so release hooks pinned by reusable Daily Release pass the package verifier.
 type: Chore
-status: open
+status: closed
 priority: 2
 tags[1]: "gh:unbraind/pm-ops#415"
 created_at: "2026-12-10T11:49:00.207Z"
-updated_at: "2026-12-10T12:29:35.704Z"
+updated_at: "2026-12-10T16:05:53.482Z"
+closed_at: "2026-12-10T16:05:53.357Z"
+completed_at: "2026-12-10T16:05:53.357Z"
 author: codex-agent
+resolution: Implemented and merged in #250 (bbacb93).
+expected_result: The change described by this item is on main.
+actual_result: "Merged in #250 as bbacb93; checks successful at head ea541be: CodeQL, codeql, test (22.18.0), test (26)."
 comments[9]{created_at,author,text}:
   "2026-12-10T11:49:08.905Z",codex-agent,Follow the merged pm-context pilot. Keep the existing launcher entry point and derive regression hooks from this package's scripts.
   "2026-12-10T11:49:40.692Z",codex-agent,"Revert proof: restoring only the vendored verifier from origin/main made the pinned-hook test exit 1. The rewritten hooks (changelog, changelog:full, changelog:check, release:notes) were refused without --date-from-version. Restoring the shared launcher accepts the pinned day."
@@ -29,4 +34,5 @@ tests[2]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node --test --test-concurrency=2 test/verify-release-publish-attestation.test.ts,project,codex-agent,"2026-12-10T11:58:08.103Z",local_mutation,chore/adopt-pm-ops-changelog-date-export
 docs[1]{path,scope}:
   CHANGELOG.md,project
+close_reason: "Delivered by #250 \"Use pm-ops' shared changelog date verifier instead of the vendored copy\" (merged as bbacb93). Checks successful at the PR head ea541be: CodeQL, codeql, test (22.18.0), test (26)."
 body: ""
