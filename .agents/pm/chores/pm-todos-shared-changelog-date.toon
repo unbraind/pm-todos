@@ -6,15 +6,18 @@ status: open
 priority: 2
 tags[1]: "gh:unbraind/pm-ops#415"
 created_at: "2026-12-10T11:49:00.207Z"
-updated_at: "2026-12-10T11:59:49.137Z"
+updated_at: "2026-12-10T12:29:35.704Z"
 author: codex-agent
-comments[6]{created_at,author,text}:
+comments[9]{created_at,author,text}:
   "2026-12-10T11:49:08.905Z",codex-agent,Follow the merged pm-context pilot. Keep the existing launcher entry point and derive regression hooks from this package's scripts.
   "2026-12-10T11:49:40.692Z",codex-agent,"Revert proof: restoring only the vendored verifier from origin/main made the pinned-hook test exit 1. The rewritten hooks (changelog, changelog:full, changelog:check, release:notes) were refused without --date-from-version. Restoring the shared launcher accepts the pinned day."
   "2026-12-10T11:50:57.635Z",codex-agent,"Local gates passed: release changelog date verifier, all three launcher tests via the linked pm test, typecheck, lint, and changelog check. The npm lockfile changes only pm-ops entries, and no generated changelog update was required. Full-suite and coverage gates are left to CI."
   "2026-12-10T11:57:12.829Z",codex-agent,"Both CI Node jobs failed only the forced-offline publish-attestation row. pm-ops 2026.12.10 bundles the real caller's tag and workflow, so offline validation now legitimately recognizes it. Preserve forced deferral coverage with a synthetic unbundled caller fixture. Do not change the live release workflow or the gate."
   "2026-12-10T11:58:11.303Z",codex-agent,"Revert proof for the CI follow-up: the original offline test fails unchanged against pm-ops 2026.12.10, returning recognized for the real v2026.12.03 caller instead of unverified-offline. Published metadata confirms that tag was absent in 2026.11.27 and is present in 2026.12.10. The new synthetic unbundled pin makes the deferral deterministic."
   "2026-12-10T11:59:43.108Z",codex-agent,"Follow-up gates passed: release changelog date verifier, linked launcher tests 3/3 and linked attestation tests 9/9, typecheck, lint, and test typecheck. The full suite remains a CI gate."
+  "2026-12-10T12:29:01.933Z",codex-agent,"Follow-up: reusable Daily Release pins its configured hooks before invoking release:check. Keep manifest-derived discovery for both date policies and retain the original date on hooks release preparation already pinned."
+  "2026-12-10T12:29:04.792Z",codex-agent,"Revert proof: restoring only the old date-from-version selector makes the new prepared-manifest row exit 1. The release-prepared hooks vanish from the fixture, while restoring support for the pinned policy keeps their original date and passes both states."
+  "2026-12-10T12:29:32.526Z",codex-agent,"Focused gates passed: 4/4 launcher tests, release changelog date verifier, typecheck, lint, and test typecheck. The real package manifest was not modified."
 files[5]{path,scope}:
   package-lock.json,project
   package.json,project
