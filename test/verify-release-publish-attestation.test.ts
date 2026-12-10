@@ -122,9 +122,9 @@ test("the fail-open guard still admits a genuinely attested publish", () => {
   assert.deepEqual(audited.failures, [], "a readable --provenance binding must still pass");
 });
 
-/** Capture the launcher's output and status independently from the audit object. */
-function reportCurrentRepo() {
-  const audited = verify(root);
+/** Capture the launcher's output and status for the selected checkout. */
+function reportRepo(repository = root) {
+  const audited = verify(repository);
   const lines: string[] = [];
   let exitCode = 0;
   report(audited, (line) => lines.push(line), (code) => { exitCode = code; });
@@ -134,7 +134,7 @@ function reportCurrentRepo() {
 test("this repository's own workflows pass the gate", () => {
   // An unavailable canonical tag lookup is a deferral, never an attestation.
   // Keep that result visible without depending on a live API success message.
-  const { audited, lines, exitCode } = reportCurrentRepo();
+  const { audited, lines, exitCode } = reportRepo();
   assert.equal(exitCode, 0, `the gate must pass on this repository:\n${lines.join("\n")}`);
   assert.deepEqual(audited.failures, []);
   assert.notEqual(audited.recognition.kind, "none", "the caller must be found");
@@ -149,19 +149,26 @@ test("this repository's own workflows pass the gate", () => {
 });
 
 test("a forced-offline tag lookup defers attestation without ever claiming one", () => {
-  // PM_OPS_OFFLINE=1 makes the canonical tag resolver throw, which is the
-  // same path an unreachable API takes. The branch above is conditional on
-  // CI having network; this one forces the offline answer so the deferral
-  // contract cannot silently lose coverage on a runner that resolves tags.
+  // A bundled pin can verify offline. Use a synthetic, unbundled pin so the
+  // deferral test does not depend on which release metadata pm-ops ships.
+  const file = ".github/workflows/release.yml";
+  const caller = readFileSync(resolve(root, file), "utf8");
+  const unbundled = caller.replace(
+    /(daily-release\.yml@)[a-f0-9]{40}\s+#\s+v[0-9.-]+/u,
+    `$1${"a".repeat(40)} # v2099.12.31`,
+  );
+  assert.notEqual(unbundled, caller, "the fixture must replace the real workflow pin");
   const saved = process.env.PM_OPS_OFFLINE;
   try {
     process.env.PM_OPS_OFFLINE = "1";
-    const { audited, lines, exitCode } = reportCurrentRepo();
-    assert.equal(audited.recognition.kind, "unverified-offline", "a disabled lookup must defer, not refuse or attest");
-    assert.equal(exitCode, 0, "a deferral is not a failure");
-    assert.deepEqual(audited.failures, [], "an offline lookup must not manufacture publish failures");
-    assert.ok(lines.some((line) => line.includes("unverified-offline; attestation deferred")), lines.join("\n"));
-    assert.ok(lines.every((line) => !line.includes("every publish invocation is attested")), "a deferred lookup must never claim an attestation");
+    withTrackedFixture("todos-offline-attestation-", file, unbundled, (fixture) => {
+      const { audited, lines, exitCode } = reportRepo(fixture);
+      assert.equal(audited.recognition.kind, "unverified-offline", "an unbundled offline lookup must defer, not refuse or attest");
+      assert.equal(exitCode, 0, "a deferral is not a failure");
+      assert.deepEqual(audited.failures, [], "an offline lookup must not manufacture publish failures");
+      assert.ok(lines.some((line) => line.includes("unverified-offline; attestation deferred")), lines.join("\n"));
+      assert.ok(lines.every((line) => !line.includes("every publish invocation is attested")), "a deferred lookup must never claim an attestation");
+    });
   } finally {
     if (saved === undefined) delete process.env.PM_OPS_OFFLINE;
     else process.env.PM_OPS_OFFLINE = saved;
