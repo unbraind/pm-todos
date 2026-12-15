@@ -56,7 +56,7 @@
     "@unbrained/pm-cli": "2026.12.11",
     "eslint": "10.17.0",
     "jscpd": "5.4.3",
-    "pm-changelog": "2026.12.11",
+    "pm-changelog": "2026.12.15",
     "pm-ops": "2026.12.11",
     "typescript": "7.0.2",
     "yaml": "2.9.1"
@@ -133,5 +133,21 @@
       "functions": 98
     },
     "ignore": []
+  },
+  "pmChangelog": {
+    "publishedSectionOverrides": {
+      "2026.11.15": {
+        "tag": "v2026.11.15",
+        "relocateDisplacedEntries": {}
+      },
+      "2026.11.24": {
+        "tag": "v2026.11.24",
+        "relocateDisplacedEntries": {}
+      },
+      "2026.11.30": {
+        "tag": "v2026.11.30",
+        "relocateDisplacedEntries": {}
+      }
+    }
   }
 }
