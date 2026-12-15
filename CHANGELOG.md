@@ -65,7 +65,7 @@ No changes.
 - Bump @unbrained/pm-cli ([#234](https://github.com/unbraind/pm-todos/pull/234))
 - Bump the pm-toolchain group with 3 updates ([#233](https://github.com/unbraind/pm-todos/pull/233))
 
-## 2026.11.30 - 2026-12-01
+## 2026.11.30 - 2026-11-30
 
 ### Dependencies
 
@@ -84,7 +84,7 @@ No changes.
 
 - Bump unbraind/pm-ops/.github/workflows/daily-release.yml from 2026.11.19 to 2026.11.22 ([#222](https://github.com/unbraind/pm-todos/pull/222))
 
-## 2026.11.24 - 2026-11-25
+## 2026.11.24 - 2026-11-24
 
 ### Dependencies
 
@@ -98,7 +98,7 @@ No changes.
 
 - Bump @unbrained/pm-cli from 2026.11.13 to 2026.11.14 in the pm-toolchain group ([#209](https://github.com/unbraind/pm-todos/pull/209))
 
-## 2026.11.15 - 2026-11-17
+## 2026.11.15 - 2026-11-15
 
 ### Dependencies
 
