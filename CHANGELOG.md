@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026.12.16 - 2026-12-16
+
+### Dependencies
+
+- Bump the pm-toolchain group with 2 updates ([#267](https://github.com/unbraind/pm-todos/pull/267))
+
 ## 2026.12.15 - 2026-12-15
 
 No changes.
