@@ -1,10 +1,14 @@
 # Changelog
 
-## Unreleased
+## 2026.12.17 - 2026-12-17
 
 ### Other
 
 - Restore pm-todos published release changelog sections ([pm-todos-dxyl](https://github.com/unbraind/pm-todos/blob/main/.agents/pm/chores/pm-todos-dxyl.toon))
+
+### Dependencies
+
+- Bump pm-ops ([#270](https://github.com/unbraind/pm-todos/pull/270))
 
 ## 2026.12.16 - 2026-12-16
 
