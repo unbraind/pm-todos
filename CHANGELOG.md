@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026.12.19 - 2026-12-19
+
+### Dependencies
+
+- Bump @babel/eslint-parser ([#275](https://github.com/unbraind/pm-todos/pull/275))
+- Bump pm-ops ([#274](https://github.com/unbraind/pm-todos/pull/274))
+
 ## 2026.12.18 - 2026-12-18
 
 ### Dependencies
