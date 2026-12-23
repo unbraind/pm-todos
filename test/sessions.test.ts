@@ -4,7 +4,6 @@ import { testTime } from "./support/depth.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import fs, { mkdtempSync, rmSync, readFileSync, readdirSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
-import fsp from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -127,11 +126,12 @@ test("merged source provenance reflects independent priority, tag and deadline c
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("held item lock deterministically rechecks a title changed after preview", async t => {
+test("held item lock deterministically rechecks a title changed after preview", async () => {
   const root = mkdtempSync(join(tmpdir(), "todos-held-lock-"));
   const pmRoot = join(root, "tracker");
   const held = barrier(), commit = barrier();
-  const contended = barrier(), resume = barrier();
+  const contended = barrier();
+  let locks: ReturnType<typeof fs.watch> | undefined;
   const previousWait = process.env.PM_LOCK_WAIT_MS;
   let writer: ReturnType<typeof mutateItem> | undefined;
   let applying: ReturnType<typeof applyTodoEditingSession> | undefined;
@@ -149,18 +149,8 @@ test("held item lock deterministically rechecks a title changed after preview", 
     } });
     void writer.catch(held.reject);
     await held.promise;
-    const read = fsp.readFile;
-    let observed = false;
-    // Observe real lock contention after preview; every read still uses the real FS.
-    t.mock.method(fsp, "readFile", async (...args: Parameters<typeof read>) => {
-      const value = await read(...args);
-      if (String(args[0]) === join(pmRoot, "locks", `${id}.lock`) && !observed) {
-        observed = true;
-        contended.resolve();
-        await resume.promise;
-      }
-      return value;
-    });
+    // The writer holds the lock and stays idle, so the next change to this lock comes from the contender.
+    locks = fs.watch(join(pmRoot, "locks"), (_event, file) => { if (file?.startsWith(`${id}.lock`)) contended.resolve(); });
     process.env.PM_LOCK_WAIT_MS = "10000";
     applying = applyTodoEditingSession(pmRoot, exported.session, exported.text.replace("Original", "External"), { author: "test-agent" });
     await Promise.race([
@@ -171,7 +161,6 @@ test("held item lock deterministically rechecks a title changed after preview", 
     commit.resolve();
     await writer;
     const history = readFileSync(join(pmRoot, "history", `${id}.jsonl`), "utf8");
-    resume.resolve();
     const result = await applying;
     assert.equal(result.ok, false);
     assert.equal(result.applied, 0);
@@ -180,9 +169,8 @@ test("held item lock deterministically rechecks a title changed after preview", 
     assert.equal((await get(id, {}, { pmRoot })).item.title, "Concurrent");
     assert.equal(readFileSync(join(pmRoot, "history", `${id}.jsonl`), "utf8"), history);
   } finally {
-    commit.resolve(); resume.resolve();
+    commit.resolve(); locks?.close();
     await Promise.allSettled([writer, applying]);
-    t.mock.restoreAll();
     if (previousWait === undefined) delete process.env.PM_LOCK_WAIT_MS; else process.env.PM_LOCK_WAIT_MS = previousWait;
     rmSync(root, { recursive: true, force: true });
   }
