@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Authenticate CI release lookups and continue merged releases from their tag ([pm-todos-ci-token-continuation](https://github.com/unbraind/pm-todos/blob/main/.agents/pm/issues/pm-todos-ci-token-continuation.toon))
+
 ## 2026.12.23 - 2026-12-23
 
 ### Dependencies

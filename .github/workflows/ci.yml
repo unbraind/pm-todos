@@ -108,6 +108,8 @@ jobs:
       # existing public identity and shipped documentation contracts.
       - name: Check documentation and tracker changes
         if: steps.changes.outputs.code != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           npm run changelog:check
           node --test test/identity-audit.test.ts
@@ -117,10 +119,14 @@ jobs:
 
       - name: Engines floor tests
         if: steps.changes.outputs.code == 'true' && matrix.node-version == '22.18.0'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: npm test
 
       - name: Quick npm release gate
         if: steps.changes.outputs.code == 'true' && matrix.node-version == 26
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: npm run release:check
 
       # Packed acceptance proves Bun project/global installs and bunx host invocation.
