@@ -1,10 +1,10 @@
 # Changelog
 
-## Unreleased
+## 2026.12.23 - 2026-12-23
 
 ### Dependencies
 
-- Bump the dependencies group across 1 directory with 2 updates
+- Bump the dependencies group across 1 directory with 2 updates ([#282](https://github.com/unbraind/pm-todos/pull/282))
 
 ## 2026.12.22 - 2026-12-22
 
