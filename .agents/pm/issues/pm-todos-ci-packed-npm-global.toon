@@ -6,15 +6,15 @@ status: closed
 priority: 1
 tags[3]: ci,diagnostics,"gh:unbraind/pm-todos#236"
 created_at: "2026-12-04T14:59:30.974Z"
-updated_at: "2026-12-24T14:05:17.197Z"
+updated_at: "2026-12-24T14:18:12.389Z"
 closed_at: "2026-12-24T14:05:17.140Z"
 completed_at: "2026-12-04T16:24:34.000Z"
 author: codex-sol
 release: v2026.12.05
-repro_steps: See the description.
-resolution: "Packed npm-global acceptance isolated its install cache and reported bounded diagnostics, with a passing targeted matrix receipt."
+repro_steps: "With the code before #237, run node --test test/packed-npm-install.test.ts from #237: the per-consumer npm cache makes the global install ask the local registry again and exit 1 with E503. The stderr of the original CI failure (npm status 146) was not kept, so its exact trigger stays unconfirmed."
+resolution: "Packed npm-global acceptance installs into an isolated prefix, reuses one npm cache per matrix run and reports bounded diagnostics."
 expected_result: The acceptance criteria of this item are met on main.
-actual_result: "Checked on main: scripts/accept-packed.ts:170; scripts/packed-diagnostics.ts:157; .agents/pm/issues/pm-todos-ci-packed-npm-global.toon:16"
+actual_result: "Checked on main on 2026-12-23: scripts/accept-packed.ts, scripts/packed-npm-install.ts and scripts/packed-diagnostics.ts. The comment of 2026-12-04T15:07Z records the passing npm-global matrix run."
 comments[5]{created_at,author,text}:
   "2026-12-04T14:59:34.149Z",codex-sol,Add redacted receipts before replaying the npm-global install in an isolated prefix. Compare the nightly workflow failure with the later status 146 and inspect runner capacity read-only.
   "2026-12-04T15:00:27.638Z",codex-sol,"CI logs show complete packed acceptance on November 29, November 30, December 1 and December 3 with host 2026.11.24. November 30 through December 3 failed the changelog check. The December 4 Bun/Node 22 job used 2026.11.30 after #234 and returned npm status 146 with signal null. Linux npm 10 forwards a numeric errno, so -110 can produce 146. Host-level read-only snapshots show available blocks and inodes and a writable temporary base on all three runners; the job uses a separate container and scratch prefix."
@@ -46,5 +46,5 @@ tests[2]:
       source_ref: fix/236-packed-global-ci
 docs[1]{path,scope}:
   README.md,project
-close_reason: "Packed npm-global acceptance isolated its install cache and reported bounded diagnostics, with a passing targeted matrix receipt."
+close_reason: "Packed npm-global acceptance installs into an isolated prefix, reuses one npm cache per matrix run and reports bounded diagnostics."
 body: ""

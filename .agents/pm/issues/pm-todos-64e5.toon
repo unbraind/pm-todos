@@ -6,15 +6,15 @@ status: closed
 priority: 2
 tags[1]: "gh:unbraind/pm-todos#247"
 created_at: "2026-12-09T04:51:08.937Z"
-updated_at: "2026-12-24T14:05:07.116Z"
+updated_at: "2026-12-24T14:18:10.219Z"
 closed_at: "2026-12-24T14:05:07.028Z"
 completed_at: "2026-12-09T05:53:17.000Z"
 author: codex-agent
 release: v2026.12.09
-repro_steps: See the description.
+repro_steps: "Check out the parent of the merge of #248, add the ESLint and jscpd peers and the pm-ops lint and duplication launchers, then run npm run lint and npm run duplication: ESLint reports 21 errors, and jscpd reports 42 clone pairs with a zero threshold."
 resolution: Todo release validation adopted the canonical lint and duplication gates and recorded focused coverage of the updated tests.
 expected_result: The acceptance criteria of this item are met on main.
-actual_result: "Checked on main: package.json:28; package.json:29; package.json:39"
+actual_result: "Checked on main on 2026-12-23: package.json scripts lint, duplication and release:check. Both gates report no findings."
 comments[6]{created_at,author,text}:
   "2026-12-09T04:51:21.958Z",codex-agent,Use the canonical pm-ops launchers and baseline both gates before refactoring. The pinned pm-ops 2026.11.27 exports both entry points. Existing CI release steps will inherit the new gates.
   "2026-12-09T04:52:06.615Z",codex-agent,"Baseline with canonical peers installed and zero duplication threshold: ESLint reports 21 errors and 0 warnings; jscpd reports 42 clone pairs and 257 duplicated lines out of 17,049 across 75 sources. Extract common behavior and keep existing behavior tests intact."
