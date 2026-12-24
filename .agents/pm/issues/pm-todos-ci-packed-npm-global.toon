@@ -6,12 +6,12 @@ status: closed
 priority: 1
 tags[3]: ci,diagnostics,"gh:unbraind/pm-todos#236"
 created_at: "2026-12-04T14:59:30.974Z"
-updated_at: "2026-12-24T14:18:12.389Z"
+updated_at: "2026-12-24T14:28:03.807Z"
 closed_at: "2026-12-24T14:05:17.140Z"
 completed_at: "2026-12-04T16:24:34.000Z"
 author: codex-sol
 release: v2026.12.05
-repro_steps: "With the code before #237, run node --test test/packed-npm-install.test.ts from #237: the per-consumer npm cache makes the global install ask the local registry again and exit 1 with E503. The stderr of the original CI failure (npm status 146) was not kept, so its exact trigger stays unconfirmed."
+repro_steps: "In scripts/packed-npm-install.ts of #237, give the global install its own empty npm cache and remove --prefer-offline, as the acceptance runner did before. Then node --test test/packed-npm-install.test.ts exits 1 with E503, because the install asks the local registry again. The stderr of the original CI failure (npm status 146) was not kept, so its exact trigger stays unconfirmed."
 resolution: "Packed npm-global acceptance installs into an isolated prefix, reuses one npm cache per matrix run and reports bounded diagnostics."
 expected_result: The acceptance criteria of this item are met on main.
 actual_result: "Checked on main on 2026-12-23: scripts/accept-packed.ts, scripts/packed-npm-install.ts and scripts/packed-diagnostics.ts. The comment of 2026-12-04T15:07Z records the passing npm-global matrix run."

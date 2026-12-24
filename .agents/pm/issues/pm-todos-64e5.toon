@@ -6,12 +6,12 @@ status: closed
 priority: 2
 tags[1]: "gh:unbraind/pm-todos#247"
 created_at: "2026-12-09T04:51:08.937Z"
-updated_at: "2026-12-24T14:18:10.219Z"
+updated_at: "2026-12-24T14:28:37.689Z"
 closed_at: "2026-12-24T14:05:07.028Z"
 completed_at: "2026-12-09T05:53:17.000Z"
 author: codex-agent
 release: v2026.12.09
-repro_steps: "Check out the parent of the merge of #248, add the ESLint and jscpd peers and the pm-ops lint and duplication launchers, then run npm run lint and npm run duplication: ESLint reports 21 errors, and jscpd reports 42 clone pairs with a zero threshold."
+repro_steps: "Check out the parent of the merge of #248, install its ESLint and jscpd peers and copy scripts/lint.ts from it. node scripts/lint.ts reports 21 errors. The duplicationGate function of pm-ops with threshold 0 reports 42 clone pairs. The npm scripts for both gates did not exist before #248."
 resolution: Todo release validation adopted the canonical lint and duplication gates and recorded focused coverage of the updated tests.
 expected_result: The acceptance criteria of this item are met on main.
 actual_result: "Checked on main on 2026-12-23: package.json scripts lint, duplication and release:check. Both gates report no findings."
