@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Adopt the canonical fleet ESLint and duplication gates ([pm-todos-64e5](https://github.com/unbraind/pm-todos/blob/main/.agents/pm/issues/pm-todos-64e5.toon)) (recorded late, declared release v2026.12.09)
+- Diagnose packed npm-global install failures in CI Deep ([pm-todos-ci-packed-npm-global](https://github.com/unbraind/pm-todos/blob/main/.agents/pm/issues/pm-todos-ci-packed-npm-global.toon)) (recorded late, declared release v2026.12.05)
+- Packed acceptance reports a bare timeout without scenario or subprocess diagnostics ([pm-todos-tnou](https://github.com/unbraind/pm-todos/blob/main/.agents/pm/issues/pm-todos-tnou.toon)) (recorded late, declared release v2026.11.11)
+
+### Other
+
+- Adopt pm-cli 2026.11.24 host-aligned SDK behaviour ([pm-todos-sdk-1122](https://github.com/unbraind/pm-todos/blob/main/.agents/pm/chores/pm-todos-sdk-1122.toon)) (recorded late, declared release v2026.11.24)
+- Adopt the released reusable Daily Release caller ([pm-todos-release-caller-rollout](https://github.com/unbraind/pm-todos/blob/main/.agents/pm/tasks/pm-todos-release-caller-rollout.toon)) (recorded late, declared release v2026.11.15)
+- Preserve published dependencies in item-covered changelog windows ([pm-todos-ey2b](https://github.com/unbraind/pm-todos/blob/main/.agents/pm/chores/pm-todos-ey2b.toon)) (recorded late, declared release v2026.11.24)
+
 ## 2026.12.24 - 2026-12-24
 
 ### Fixed
