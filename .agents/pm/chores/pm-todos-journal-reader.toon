@@ -1,0 +1,26 @@
+id: pm-todos-journal-reader
+title: Read transaction journals through the SDK in the recovery tests
+description: Eight recovery tests and one packed-package driver parsed the SDK transaction journal as one JSON document. Since pm CLI 2026.12.24 the SDK appends each step to that file.
+type: Chore
+status: closed
+priority: 1
+tags[2]: sdk,tests
+created_at: "2026-12-25T15:04:25.494Z"
+updated_at: "2026-12-25T15:05:52.651Z"
+deadline: "2026-12-26T00:00:00.000Z"
+closed_at: "2026-12-25T15:05:52.602Z"
+completed_at: "2026-12-25T15:05:52.602Z"
+author: claude-orchestrator
+estimated_minutes: 30
+acceptance_criteria: The recovery tests pass with pm CLI 2026.12.25 and the packed check passes with 2026.10.23.
+resolution: "Tests use readWorkspaceTransaction; the packed driver uses the status inventory, which the minimum host has too."
+expected_result: Recovery tests pass with both journal formats.
+actual_result: 47 recovery tests pass with 2026.12.25. The packed check passes with 2026.10.23 and 2026.12.25.
+files[3]{path,scope}:
+  package.json,project
+  scripts/interrupt-packed-source.ts,project
+  test/source-recovery.test.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node --test test/source-recovery.test.ts,project,600,claude-orchestrator,"2026-12-25T15:04:30.814Z",local_mutation,fix/read-journals-through-the-sdk-in-tests
+close_reason: "Changed the recovery tests to read transaction journals through the SDK, so they pass with pm CLI 2026.12.24 and newer."
+body: "The package itself never reads the journal, so its recovery works with both formats. The tests now use readWorkspaceTransaction. The packed driver also runs on the minimum pm CLI 2026.10.23, which has no journal reader, and uses the status inventory instead."

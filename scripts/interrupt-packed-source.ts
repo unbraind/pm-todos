@@ -45,8 +45,9 @@ if (mode === "verify-poison") {
 } else {
 const result = await interruptSourceRollback(api.applyTodoSourceSelection, pmRoot, manifest, files, { sdk: core, point: "step_compensated" });
 assert.equal(result.applied, 1);
-const journal = JSON.parse(readFileSync(join(pmRoot, "transactions", "sdk", result.transaction + ".json"), "utf8")) as { status: string; startedStepIds: string[] };
-assert.equal(journal.status, "compensating"); assert.equal(journal.startedStepIds.length, 1);
+// The minimum host has no journal reader yet, and newer hosts append to the file. The inventory reports the status on both.
+const inventory = await core.runWorkspaceTransactionGc(pmRoot, { dryRun: true, retentionDays: Infinity });
+assert.equal(inventory.entries.find(entry => entry.file.endsWith(`/${result.transaction}.json`))?.status, "compensating");
 if (mode === "poison") {
   const id = ids.at(-1)!;
   const history = await core.readHistoryEntries(core.getHistoryPath(pmRoot, id), id);

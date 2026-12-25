@@ -178,8 +178,8 @@ test("compensation intent refuses journal values that differ from the exported n
   const f = await fixture(t, 2);
   const interrupted = await interruptSourceRollback(apply, f.pmRoot, f.exported.manifest, f.exported.files, { sdk: core, point: "compensating" });
   const path = join(f.pmRoot, "transactions", "sdk", interrupted.transaction! + ".json");
-  const saved = JSON.parse(readFileSync(path, "utf8")) as { compensationData: Record<string, Record<string, unknown>> };
-  saved.compensationData[f.selected[1]].todos_source_file = "peer.txt";
+  const saved = await journal(f.pmRoot, interrupted.transaction!);
+  (saved.compensationData[f.selected[1]] as Record<string, unknown>).todos_source_file = "peer.txt";
   writeFileSync(path, JSON.stringify(saved));
   const before = await values(f), streams = historyStreams(f);
   const result = await attemptRecovery(f);
@@ -217,8 +217,8 @@ async function values(f: Awaited<ReturnType<typeof fixture>>) {
   }));
 }
 /** Journal reads assert coordinator progress, never serve as an item-state oracle. */
-function journal(pmRoot: string, transaction: string) {
-  return JSON.parse(readFileSync(join(pmRoot, "transactions", "sdk", transaction + ".json"), "utf8")) as { status: string; startedStepIds: string[] };
+async function journal(pmRoot: string, transaction: string) {
+  return (await core.readWorkspaceTransaction(pmRoot, transaction))!;
 }
 
 for (const count of [2, 3]) {
@@ -235,7 +235,7 @@ for (const count of [2, 3]) {
       const originalHistory = historyStreams(f);
       const crashed = await interruptSourceRollback(apply, f.pmRoot, f.exported.manifest, f.exported.files, { sdk: core, point, occurrence, commit: f.commit });
       assert.ok(crashed.transaction);
-      assert.equal(journal(f.pmRoot, crashed.transaction).status, point === "compensated" ? "compensated" : "compensating");
+      assert.equal((await journal(f.pmRoot, crashed.transaction)).status, point === "compensated" ? "compensated" : "compensating");
       const interrupted = await values(f);
       const preview = await apply(f.pmRoot, f.exported.manifest, f.exported.files, { author: "selection-test", dryRun: true });
       assert.equal(preview.ok, true, JSON.stringify(preview));
@@ -243,7 +243,7 @@ for (const count of [2, 3]) {
       const resumed = await apply(f.pmRoot, f.exported.manifest, f.exported.files, { author: "selection-test", commit: f.commit });
       assert.equal(resumed.ok, true, JSON.stringify(resumed));
       assert.equal(resumed.changed, preview.changed);
-      assert.equal(journal(f.pmRoot, crashed.transaction).status, "committed");
+      assert.equal((await journal(f.pmRoot, crashed.transaction)).status, "committed");
       const after = await values(f);
       for (let index = 0; index < count; index++) {
         const { title, todos_todotxt, todos_source_file, ...rest } = after[index];
