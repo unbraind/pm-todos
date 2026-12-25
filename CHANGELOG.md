@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Other
+
+- Read transaction journals through the SDK in the recovery tests ([pm-todos-journal-reader](https://github.com/unbraind/pm-todos/blob/main/.agents/pm/chores/pm-todos-journal-reader.toon))
+
 ## 2026.12.25 - 2026-12-25
 
 ### Fixed
