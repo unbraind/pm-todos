@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "repository": "unbraind/pm-todos",
-  "baseSha": "ba525d785a62907d0a161619bc646bd912838a1a",
-  "version": "2026.12.24",
-  "runId": 51524073822,
+  "baseSha": "f162171efc565c0d65b9482258ee6f4bf9ebbd2a",
+  "version": "2026.12.25",
+  "runId": 51737236240,
   "runAttempt": 1,
   "configDigest": "8473bb6708cc7e769b8bad538160052226631f89b6e07f2524414196dc719072"
 }
