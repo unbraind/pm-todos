@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Other
+
+- Raise the coverage floor to what the tests reach ([pm-todos-raise-coverage-floor](https://github.com/unbraind/pm-todos/blob/main/.agents/pm/chores/pm-todos-raise-coverage-floor.toon))
+
 ## 2026.12.26 - 2026-12-26
 
 ### Added
