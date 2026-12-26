@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[2]: coverage,quality
 created_at: "2026-12-26T20:24:33.398Z"
-updated_at: "2026-12-26T20:24:42.125Z"
+updated_at: "2026-12-26T20:49:54.749Z"
 closed_at: "2026-12-26T20:24:42.092Z"
 completed_at: "2026-12-26T20:24:42.092Z"
 author: claude-orchestrator
@@ -14,6 +14,8 @@ acceptance_criteria: The floor lies at most 0.2 points below the lowest value of
 resolution: Thresholds raised to 99.3 / 93.8 / 99.7
 expected_result: A drop of coverage fails the gate
 actual_result: All four jobs of the latest green CI Deep run on main reach at least 99.34 / 93.90 / 99.74
+comments[1]{created_at,author,text}:
+  "2026-12-26T20:49:54.748Z",claude-orchestrator,"Node reads its coverage floors as whole numbers: a floor of 66.9 passes at 66.67 percent (checked with a two-branch fixture). The floors are therefore 99 / 93 / 99 and not 99.3 / 93.8 / 99.7. The branch floor stays at 93 until the tests reach 94."
 files[1]{path,scope}:
   package.json,project
 close_reason: The floor follows the measured coverage
