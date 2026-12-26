@@ -1,0 +1,24 @@
+id: pm-todos-two-agent-wait
+title: Two-agent source test fails on a loaded machine
+description: "The deep run of 2026-12-26 failed in two of four jobs. The second agent ran out of the default lock wait on a loaded runner and truthfully reported busy, while the test expects it to wait for the first agent."
+type: Chore
+status: closed
+priority: 2
+tags[2]: ci,tests
+created_at: "2026-12-26T04:18:05.765Z"
+updated_at: "2026-12-26T04:18:09.638Z"
+deadline: "2026-12-26T00:00:00.000Z"
+closed_at: "2026-12-26T04:18:09.618Z"
+completed_at: "2026-12-26T04:18:09.618Z"
+author: claude-orchestrator
+estimated_minutes: 20
+acceptance_criteria: The test passes regardless of the lock wait of the environment and still proves one owner and one write.
+resolution: The test sets a lock wait of 60 seconds for itself.
+expected_result: The second agent waits for the first on any machine.
+actual_result: "With a wait of 1 ms in the environment the old test fails with busy, like in CI, and the new test passes."
+files[1]{path,scope}:
+  test/source-sessions.test.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-name-pattern='two real agents on one tracker' test/source-sessions.test.ts,project,120,claude-orchestrator,"2026-12-26T04:18:08.377Z",local_mutation,test/two-agents-lock-wait
+close_reason: Made the two-agent source test independent of the machine load
+body: ""
