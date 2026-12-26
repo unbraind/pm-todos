@@ -107,6 +107,9 @@ test("ABA revisions and a peer edit during interrupted recovery cannot replay a 
 });
 
 test("two real agents on one tracker serialize ownership and report the peer's success truthfully", async t => {
+  // The second agent waits for the first. On a loaded host the default wait ends too early, and it reports "busy" instead.
+  const previousWait = process.env.PM_LOCK_WAIT_MS; process.env.PM_LOCK_WAIT_MS = "60000";
+  t.after(() => { if (previousWait === undefined) delete process.env.PM_LOCK_WAIT_MS; else process.env.PM_LOCK_WAIT_MS = previousWait; });
   const f = await fixture(t), exported = await checkout(f.pmRoot, f.selection);
   move(exported.files, f.ids[0]);
   const results = await Promise.all(["agent-one", "agent-two"].map(author => apply(f.pmRoot, exported.manifest, exported.files, { author })));

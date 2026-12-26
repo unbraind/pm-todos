@@ -8,6 +8,7 @@
 
 ### Other
 
+- Two-agent source test fails on a loaded machine ([pm-todos-two-agent-wait](https://github.com/unbraind/pm-todos/blob/main/.agents/pm/chores/pm-todos-two-agent-wait.toon))
 - Close delivered pm items and reserve in progress for active work (2026-10-24) ([pm-todos-rbm5](https://github.com/unbraind/pm-todos/blob/main/.agents/pm/chores/pm-todos-rbm5.toon)) (recorded late, declared release v2026.11.24)
 - Read transaction journals through the SDK in the recovery tests ([pm-todos-journal-reader](https://github.com/unbraind/pm-todos/blob/main/.agents/pm/chores/pm-todos-journal-reader.toon))
 
