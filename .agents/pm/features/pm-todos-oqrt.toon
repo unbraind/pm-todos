@@ -2,13 +2,19 @@ id: pm-todos-oqrt
 title: Preview and materialize stable recurring todo occurrences
 description: "Explicit todo.txt recurrence adaptation with stable series and occurrence identities, original due semantics, SDK-owned mutation and retry safety. Overlap recheck: core scheduling stores deadlines, reminders and event recurrence; core defect recurrence reopens work for governance; pm-gantt-chart forecasts work. No existing todo occurrence adapter or tracker item was found. This feature interprets source syntax and prevents duplicate occurrences; it is not a background scheduler or reminder service."
 type: Feature
-status: open
+status: closed
 priority: 2
 tags[3]: recurrence,sdk,todotxt
 created_at: "2026-10-26T02:22:01.754Z"
-updated_at: "2026-10-26T04:00:24.879Z"
+updated_at: "2026-12-26T02:16:44.172Z"
+closed_at: "2026-12-26T02:16:44.060Z"
+completed_at: "2026-10-26T04:28:13.000Z"
 author: codex-agent
 acceptance_criteria: "Repeated weekly completion creates at most one next occurrence; timezone and invalid date cases refuse with exact policy; disabled recurrence preserves source text; typed SDK and CLI previews with compact TOON/JSON and remedies; non-git real SDK, seeded replay/state and concurrency regressions; public tracker read-only validation and npm/Bun CI release gate evidence"
+release: v2026.10.27
+resolution: "Each weekly completion creates at most one next todo, a read-only check of 99 public items changed no file, and the full npm and Bun release checks passed."
+expected_result: The acceptance criteria of this item are met on main.
+actual_result: "Checked on main on 2026-12-23: test/recurrence.test.ts; docs/recurrence-validation.md; https://github.com/unbraind/pm-todos/actions/runs/43767725637 (checked 2026-12-25)"
 comments[9]{created_at,author,text}:
   "2026-10-26T02:22:22.317Z",codex-agent,"Overlap verified against the pinned SDK, core scheduling and sibling pm-gantt-chart: source rec tokens are only preserved today. Plan: explicit date-only todo.txt weekly dialect, preview-first stable identities, SDK item locks/import commits and history revisions, no background work. Test replays, foreign identities, custom status roles, invalid calendars and concurrent apply on a plain tracker."
   "2026-10-26T02:34:50.199Z",codex-agent,"Implementation uses native SDK creation for atomic stable ids and mutateItem for source locking with no-op history suppression. Each apply requires the preview history record hash and rederives from the locked source. No frozen journal or background scheduler is added. Identity metadata is retained in existing todos_kv fields so JSONL and todo.txt fidelity exports keep it. Native parent/dependency relationships and original source documents are preserved; successors intentionally copy title, priority, tags and source recurrence only. Interleaving probes cover all six observable apply boundaries, including foreign creation and interruption after publication; two independent host processes create exactly one successor."
@@ -32,4 +38,5 @@ docs[3]{path,scope}:
   docs/recurrence-example.md,project
   docs/recurrence-validation.md,project
   README.md,project
+close_reason: "Each weekly completion creates at most one next todo, a read-only check of 99 public items changed no file, and the full npm and Bun release checks passed."
 body: ""

@@ -2,8 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- Preview and materialize stable recurring todo occurrences ([pm-todos-oqrt](https://github.com/unbraind/pm-todos/blob/main/.agents/pm/features/pm-todos-oqrt.toon)) (recorded late, declared release v2026.10.27)
+
 ### Other
 
+- Close delivered pm items and reserve in progress for active work (2026-10-24) ([pm-todos-rbm5](https://github.com/unbraind/pm-todos/blob/main/.agents/pm/chores/pm-todos-rbm5.toon)) (recorded late, declared release v2026.11.24)
 - Read transaction journals through the SDK in the recovery tests ([pm-todos-journal-reader](https://github.com/unbraind/pm-todos/blob/main/.agents/pm/chores/pm-todos-journal-reader.toon))
 
 ## 2026.12.25 - 2026-12-25
