@@ -1,0 +1,26 @@
+id: pm-todos-sync-keeps-state
+title: A sync of a TODO file resets statuses and deletes tags
+description: "One pm todos sync of a freshly exported markdown file set work in progress and blocked work to open, because a check mark knows only done and not done. It also replaced all tags of each item with 'open' or 'done', the headings of the export. The same happened with import --upsert, and in part with the other formats."
+type: Issue
+status: closed
+priority: 0
+tags[2]: data-loss,sync
+created_at: "2026-12-27T21:01:26.268Z"
+updated_at: "2026-12-27T21:01:34.931Z"
+closed_at: "2026-12-27T21:01:33.965Z"
+completed_at: "2026-12-27T21:01:33.965Z"
+author: claude-orchestrator
+acceptance_criteria: A sync of an unchanged file changes no status and no tag in any format; a check mark still closes and opens; --status and --tags still apply
+repro_steps: "Set an item with tags to in_progress, run pm todos export --output TODO.md, then pm todos sync TODO.md"
+resolution: The status changes only when the check mark disagrees about done or not done; formats without tags add tags and never replace them; the headings of an export are no tags
+expected_result: A sync of an unchanged file changes nothing
+actual_result: "Seven tests with the installed package, two rounds for each of the five formats"
+files[2]{path,scope}:
+  index.ts,project
+  test/sync-keeps-state.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test test/sync-keeps-state.test.ts,project,claude-orchestrator,"2026-12-27T21:01:32.748Z",local_mutation,fix/sync-keeps-status
+docs[1]{path,scope}:
+  README.md,project
+close_reason: A file changes only what it can express
+body: ""

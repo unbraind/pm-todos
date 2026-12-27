@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A sync of a TODO file resets statuses and deletes tags ([pm-todos-sync-keeps-state](https://github.com/unbraind/pm-todos/blob/main/.agents/pm/issues/pm-todos-sync-keeps-state.toon))
+
+### Dependencies
+
+- Bump unbraind/pm-ops/.github/workflows/daily-release.yml ([#299](https://github.com/unbraind/pm-todos/pull/299))
+
 ## 2026.12.27 - 2026-12-27
 
 ### Other

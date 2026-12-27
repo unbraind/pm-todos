@@ -307,7 +307,7 @@ test("seed 0x72656375: 500 random import/export/sync sequences retain fields and
         Object.assign(expected, { priority: model.priority, tags: "project,context", deadline: model.due, field: [`todos_kv=${JSON.stringify({ rec: "+1w", owner: model.owner })}`, "todos_todotxt=" + line, "todos_creation_date=2026-10-01", "todos_completion_date=2026-10-25"] });
       } else if (format === "todojson") {
         content = JSON.stringify({ action: "list", todos: [{ id: 1, text: "Model weekly", done: true }], nextId: 2 });
-        expected.tags = "todo";
+        // The list of a tool knows no tags, so those of the item stay.
       } else {
         content = `- [x] Model weekly (p${model.priority}) due:${model.due} <!-- fixture-model -->`;
         Object.assign(expected, { priority: model.priority, deadline: model.due });
@@ -338,7 +338,6 @@ test("seed 0x72656375: 500 random import/export/sync sequences retain fields and
         await referenceClient.update("fixture-model", { field: ["todos_todotxt=" + sourceLine] });
         assert.ok(output.includes("pmoccurrence:" + initial.occurrence));
       }
-      if (outputFormat === "todojson") await referenceClient.update("fixture-model", { tags: "todo" });
       writeFileSync(file, output);
       const roundTrip = await f.harness.runImporter({ importer: "todos", args: [file], options: { ...importOptions, format: outputFormat === "tasklist" ? "markdown" : outputFormat }, pmRoot: activeRoot });
       assert.equal((roundTrip.result as { updated: number }).updated, 3);

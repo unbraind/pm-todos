@@ -106,7 +106,7 @@ pm todos import TODO.md --upsert
 | `--tags <tags>` | string | Comma-separated tags applied to every item |
 | `--glob <pattern>` | string | Import every markdown file matching the glob (e.g. `docs/**/*.md`) instead of a single positional file |
 | `--section <name>` | string | Import only items found under this `##` section heading |
-| `--closed-as <status>` | string | Status assigned to checked (`- [x]`) items (default: `closed`) |
+| `--closed-as <status>` | string | Status assigned to checked (`- [x]`) items (default: `closed`); an item that is finished already keeps its status |
 | `--status <status>` | string | Status assigned to open (unchecked, `- [ ]`) items (default: `open`) |
 | `--filter <expr>` | string | Filter parsed items by status/type before writing (e.g. `status=open,type=Task`) |
 | `--no-section-tags` | boolean | Do not derive tags from section headings |
@@ -115,7 +115,7 @@ pm todos import TODO.md --upsert
 
 - **Bullets**: `-`, `*` and `+` checkbox bullets are all recognised.
 - **Nested sub-tasks**: indentation is preserved (sub-items are imported as their own items; indent is shown in `--dry-run`).
-- **Section headers**: the nearest preceding `## Heading` is slugged (e.g. `## In Progress` → `in-progress`) and added as a tag, unless `--no-section-tags` is given.
+- **Section headers**: the nearest preceding `## Heading` is slugged (e.g. `## In Progress` → `in-progress`) and added as a tag, unless `--no-section-tags` is given. The headings that pm-todos writes itself (`Open`, `Done`, and those of `--group-by`) are no tags in such a file.
 - **Priority markers**: `(p0)`…`(p4)` set an explicit priority; trailing/leading `!`, `!!`, `!!!` map to priority `2`, `1`, `0`. Markers are stripped from the item title. An explicit `--priority` flag always wins.
 - **Due dates**: `due:YYYY-MM-DD` is stripped from the markdown title and mapped to the item deadline. Invalid markdown `due:` dates are structural validation errors.
 - **Embedded ids**: a trailing `<!-- pm-id -->` provenance comment (the one the
@@ -316,6 +316,11 @@ into pm (always upserting, so re-syncing never duplicates) and then writes a fre
 the reconciled pm state back to the **same** file, so pm-side changes (ids, statuses,
 priorities, deadlines) flow back to the file. The file and the pm store converge to the same
 state.
+
+A file changes only what it can express. A check mark says done or not done, so it closes or
+opens an item, but work in progress, blocked work and canceled work keep their status. Tags of
+an item are replaced only by formats that carry them (`todotxt`, `jsonl`); the others can add
+some. `--status` and `--tags` still apply to every line. The same holds for `import --upsert`.
 
 ```bash
 pm todos sync TODO.md
