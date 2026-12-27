@@ -34,7 +34,7 @@ async function workspace() {
   const run = (args: string[]) => JSON.parse(command(["todos", ...args, "--json"], pmRoot)) as Record<string, unknown>;
   const state = async () => Object.fromEntries(((await client.list({ status: "all", full: true })) as { items: { id: string; status: string; tags?: string[] }[] }).items
     .map((item): [string, [string, string]] => [item.id, [item.status, (item.tags ?? []).join(",")]]).sort(([a], [b]) => a.localeCompare(b)));
-  return { file, run, state };
+  return { client, file, run, state };
 }
 
 for (const format of ["markdown", "checkbox", "todojson", "todotxt", "jsonl"]) {
@@ -60,6 +60,43 @@ test("a check mark closes and opens, and a new line below Open gets no tag", asy
   const after = await state();
   assert.deepEqual([after["pm-running"], after["pm-closed"], after["pm-blocked"], after["pm-canceled"]], [["closed", "app,notify"], ["open", "app"], STATE["pm-blocked"], STATE["pm-canceled"]]);
   assert.deepEqual(Object.entries(after).filter(([id]) => !(id in STATE)).map(([, value]) => value).sort(), [["open", ""], ["open", "later"]], "a heading of the author is still a tag");
+});
+
+test("only the headings of an export are no tags, whichever lines are read", async () => {
+  const { file, run, state } = await workspace();
+  writeFileSync(file, "## Open\n\n- [ ] Item open <!-- pm-open -->\n- [ ] By hand\n");
+  run(["import", file, "--upsert"]);
+  assert.deepEqual((await state())["pm-open"], ["open", "open"], "the author chose this heading");
+  run(["export", "--output", file]);
+  writeFileSync(file, readFileSync(file, "utf8").replace("## Open\n\n", "## Open\n\n- [ ] New line\n"));
+  const { previews } = run(["import", file, "--upsert", "--section", "Open", "--dry-run"]) as { previews: { title: string; tags: string[] }[] };
+  assert.deepEqual(previews.find(({ title }) => title === "New line")?.tags, []);
+});
+
+test("an export grouped by sprint can move on without collecting sprint names", async () => {
+  const { client, file, run, state } = await workspace();
+  for (const sprint of ["alpha", "beta"]) {
+    await client.update("pm-running", { sprint });
+    run(["export", "--group-by", "sprint", "--output", file]);
+    assert.match(readFileSync(file, "utf8"), new RegExp(`grouped by sprint -->[^]*## ${sprint}\n`));
+    run(["import", file, "--upsert"]);
+    assert.deepEqual(await state(), STATE);
+  }
+});
+
+test("a status filter looks at the status of the item, not at the check mark", async () => {
+  const { file, run, state } = await workspace();
+  run(["export", "--output", file]);
+  const { updated } = run(["import", file, "--upsert", "--filter", "status=in_progress", "--tags", "now"]);
+  assert.equal(updated, 1);
+  assert.deepEqual(await state(), { ...STATE, "pm-running": ["in_progress", "app,notify,now"] });
+});
+
+test("JSON Lines without tags keep the tags of the item in every mapping", async () => {
+  const { file, run, state } = await workspace();
+  writeFileSync(file, `${JSON.stringify({ id: "pm-running", title: "Item running", status: "in_progress", type: "Task" })}\n`);
+  run(["import", file, "--upsert", "--format", "jsonl", "--todotxt-mapping", "fidelity"]);
+  assert.deepEqual(await state(), STATE);
 });
 
 test("a status or a tag that the call names is applied", async () => {

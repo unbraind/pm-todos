@@ -1985,6 +1985,8 @@ interface NormalizedTodo {
   tags: string[];
   deadline?: string;
   section?: string;
+  /** The heading above the line is one that pm-todos wrote, so it is no tag of the author. */
+  ownHeading?: boolean;
   indent: number;
   lineNumber: number;
   file?: string;
@@ -2119,6 +2121,21 @@ function reconciledStatus(todo: NormalizedTodo, existing: ExistingTodoItem | und
   const imported = resolveImportedTodoStatus(todo.status, todo.checked, opts.closedAs, opts.openAs ?? "open");
   if (existing?.status === undefined || todo.status?.trim() || (opts.openAs && !todo.checked)) return imported;
   return isTerminalStatus(existing.status, opts.registry) === todo.checked ? existing.status : imported;
+}
+
+/** The line at the top of a file that pm-todos wrote. Group 1 names the field of `--group-by sprint|type`. */
+const EXPORT_MARK_RE = /^<!-- Exported from pm-cli on \S+?(?:, grouped by (\w+))? -->$/m;
+
+/** Write the line that lets a later import know which headings are our own. */
+function exportMark(nowIso: string, groupBy = "status"): string {
+  return `<!-- Exported from pm-cli on ${nowIso}${groupBy === "status" ? "" : `, grouped by ${groupBy}`} -->`;
+}
+
+/** Mark the lines below headings that pm-todos wrote: Open and Done, or every heading of a file grouped by a field. */
+function markOwnHeadings(source: string, todos: NormalizedTodo[]): NormalizedTodo[] {
+  const mark = EXPORT_MARK_RE.exec(source);
+  if (!mark) return todos;
+  return todos.map((todo) => todo.section !== undefined && (mark[1] || /^(?:open|done)$/i.test(todo.section)) ? { ...todo, ownHeading: true } : todo);
 }
 
 interface TodoImportResult {
@@ -2401,22 +2418,30 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
     ? buildExistingTodoIndex(await readCompletePmItems(opts.client, "the --upsert key index"))
     : { byId: new Map<string, ExistingTodoItem>(), bySig: new Map<string, ExistingTodoItem[]>() };
 
-  // Read and filter every source before resolving or mutating any item.
+  /** Resolve embedded ids exactly; idless rows use the validated title match. */
+  const resolveExisting = (todo: NormalizedTodo): ExistingTodoItem | undefined => {
+    if (!opts.upsert) return undefined;
+    if (todo.pmId) return index.byId.get(todo.pmId);
+    const sig = todoSignatureKey(todo.text);
+    return sig ? index.bySig.get(sig)?.[0] : undefined;
+  };
+
+  // Read and filter every source before mutating any item.
   const parsedFiles: NormalizedTodo[][] = [];
   for (const file of opts.files) {
     const md = readTodoFile(file, "Failed to read file");
 
-    let todos = parseFileToNormalized(md, file, opts.format, opts.todoTxtMapping, opts.registry);
+    let todos = markOwnHeadings(md, parseFileToNormalized(md, file, opts.format, opts.todoTxtMapping, opts.registry));
     if (opts.section && opts.format === "markdown") {
       const want = opts.section.trim().toLowerCase();
       todos = todos.filter((t) => (t.section ?? "").toLowerCase() === want);
     }
     // Apply --filter status/type predicates (after parsing, before creating).
-    // Status is the mapped pm status; type is the per-item type (round-trip tag)
+    // Status is the one that the item will have; type is the per-item type (round-trip tag)
     // or the import-wide --type default — the same values that get written.
     if (opts.statusFilter || opts.typeFilter) {
       todos = todos.filter((t) => {
-        const status = resolveImportedTodoStatus(t.status, t.checked, opts.closedAs, opts.openAs ?? "open");
+        const status = reconciledStatus(t, resolveExisting(t), opts);
         if (opts.statusFilter && status !== opts.statusFilter) return false;
         if (opts.typeFilter) {
           const resolvedType = t.itemType ?? opts.itemType;
@@ -2470,27 +2495,17 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
     }
   }
 
-  /** Resolve embedded ids exactly; idless rows use the validated title match. */
-  const resolveExisting = (todo: NormalizedTodo): ExistingTodoItem | undefined => {
-    if (!opts.upsert) return undefined;
-    if (todo.pmId) return index.byId.get(todo.pmId);
-    const sig = todoSignatureKey(todo.text);
-    return sig ? index.bySig.get(sig)?.[0] : undefined;
-  };
-
   // todo.txt and JSON Lines carry the tags of an item, so their list is the whole truth. The other formats know nothing
   // about them and may only add some.
   const carriesTags = opts.format === "todotxt" || opts.format === "jsonl";
   for (const todos of parsedFiles) {
-    // In a file that pm-todos wrote, the headings Open and Done repeat the check mark. They are no tags.
-    const exported = todos.some((todo) => todo.pmId !== undefined);
     for (const todo of todos) {
       const tags = [...opts.extraTags];
       // Per-item tags (todo.txt +project/@context) carry through.
       for (const t of todo.tags) {
         if (t && !tags.includes(t)) tags.push(t);
       }
-      if (opts.sectionTags && todo.section && !(exported && /^(?:open|done)$/i.test(todo.section))) {
+      if (opts.sectionTags && todo.section && !todo.ownHeading) {
         const tag = sectionToTag(todo.section);
         if (tag && !tags.includes(tag)) tags.push(tag);
       }
@@ -2563,7 +2578,7 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
             // The tag "todo" of a tool's list marks items that it created, not those it finds.
             const added = tags.filter((tag) => !todo.tags.includes(tag) || opts.extraTags.includes(tag));
             if (added.length > 0) update.addTags = added;
-          } else if (tags.length > 0 || opts.todoTxtMapping === "fidelity") update.tags = tags.join(",");
+          } else if (tags.length > 0 || (opts.format === "todotxt" && opts.todoTxtMapping === "fidelity")) update.tags = tags.join(",");
           if (todo.deadline) update.deadline = todo.deadline;
           if (opts.format === "jsonl") {
             if (todo.description !== undefined) update.description = todo.description;
@@ -2733,7 +2748,7 @@ export function renderDefaultMarkdown(items: PmItem[], nowIso: string, metadata 
   const lines: string[] = [
     "# TODO",
     "",
-    `<!-- Exported from pm-cli on ${nowIso} -->`,
+    exportMark(nowIso),
     "",
   ];
 
@@ -2773,7 +2788,7 @@ export function renderGroupedMarkdown(items: PmItem[], groupBy: string, nowIso: 
   const lines: string[] = [
     "# TODO",
     "",
-    `<!-- Exported from pm-cli on ${nowIso} -->`,
+    exportMark(nowIso, groupBy),
     "",
   ];
   appendCheckboxGroups(lines, groupItems(items, groupBy, registry), metadata, priorityMap, registry);
