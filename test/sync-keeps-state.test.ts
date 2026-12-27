@@ -105,6 +105,7 @@ test("a filter does not hide a line whose title fits several items", async () =>
   assert.throws(() => run(["sync", file, "--filter", "status=open"]), /Ambiguous TODO rows/);
   assert.match(readFileSync(file, "utf8"), /^- \[ \] Deploy\n/, "the file is unchanged");
   assert.doesNotMatch(JSON.stringify(run(["import", file, "--upsert", "--filter", "type=Issue"])), /"(?:updated|imported)":[1-9]/, "a line that the filter leaves out anyway is no problem");
+  assert.doesNotMatch(JSON.stringify(run(["import", file, "--upsert", "--status", "in_progress", "--filter", "status=open"])), /"(?:updated|imported)":[1-9]/, "nor is one whose status the call names");
 });
 
 test("a status filter looks at the status of the item, not at the check mark", async () => {

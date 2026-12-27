@@ -2446,8 +2446,10 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
     if (opts.statusFilter || opts.typeFilter) {
       todos = todos.filter((t) => {
         if (opts.typeFilter && (t.itemType ?? opts.itemType) !== opts.typeFilter) return false;
-        // A title that fits several items has no status of its own. The check below refuses such a line.
-        if (!t.pmId && (index.bySig.get(todoSignatureKey(t.text) ?? "")?.length ?? 0) > 1) return true;
+        // Without a status in the line or the call, it is that of the item. A title that fits several items has none, and
+        // the check below refuses such a line.
+        const named = Boolean(t.status?.trim()) || (opts.openAs !== undefined && !t.checked);
+        if (!named && !t.pmId && (index.bySig.get(todoSignatureKey(t.text) ?? "")?.length ?? 0) > 1) return true;
         return !opts.statusFilter || reconciledStatus(t, resolveExisting(t), opts) === opts.statusFilter;
       });
     }
