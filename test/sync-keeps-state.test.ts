@@ -90,6 +90,10 @@ test("an export grouped by sprint can move on without collecting sprint names", 
 test("a task list for GitHub can be read back without new tags", async () => {
   const { file, run, state } = await workspace();
   run(["export", "--format", "tasklist", "--output", file]);
+  const text = readFileSync(file, "utf8");
+  run(["export", "--format", "tasklist", "--output", file]);
+  assert.equal(readFileSync(file, "utf8"), text, "an unchanged tracker gives the same list");
+  writeFileSync(file, text.replace("## Open", "## OPEN"));
   run(["import", file, "--upsert"]);
   assert.deepEqual(await state(), STATE);
 });
@@ -100,6 +104,7 @@ test("a filter does not hide a line whose title fits several items", async () =>
   writeFileSync(file, "- [ ] Deploy\n- [ ] Item open <!-- pm-open -->\n");
   assert.throws(() => run(["sync", file, "--filter", "status=open"]), /Ambiguous TODO rows/);
   assert.match(readFileSync(file, "utf8"), /^- \[ \] Deploy\n/, "the file is unchanged");
+  assert.doesNotMatch(JSON.stringify(run(["import", file, "--upsert", "--filter", "type=Issue"])), /"(?:updated|imported)":[1-9]/, "a line that the filter leaves out anyway is no problem");
 });
 
 test("a status filter looks at the status of the item, not at the check mark", async () => {
