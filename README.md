@@ -115,7 +115,7 @@ pm todos import TODO.md --upsert
 
 - **Bullets**: `-`, `*` and `+` checkbox bullets are all recognised.
 - **Nested sub-tasks**: indentation is preserved (sub-items are imported as their own items; indent is shown in `--dry-run`).
-- **Section headers**: the nearest preceding `## Heading` is slugged (e.g. `## In Progress` → `in-progress`) and added as a tag, unless `--no-section-tags` is given.
+- **Section headers**: the nearest preceding `## Heading` is slugged (e.g. `## In Progress` → `in-progress`) and added as a tag, unless `--no-section-tags` is given. `Open` and `Done` in a file that pm-todos wrote are no tags.
 - **Priority markers**: `(p0)`…`(p4)` set an explicit priority; trailing/leading `!`, `!!`, `!!!` map to priority `2`, `1`, `0`. Markers are stripped from the item title. An explicit `--priority` flag always wins.
 - **Due dates**: `due:YYYY-MM-DD` is stripped from the markdown title and mapped to the item deadline. Invalid markdown `due:` dates are structural validation errors.
 - **Embedded ids**: a trailing `<!-- pm-id -->` provenance comment (the one the
@@ -316,6 +316,11 @@ into pm (always upserting, so re-syncing never duplicates) and then writes a fre
 the reconciled pm state back to the **same** file, so pm-side changes (ids, statuses,
 priorities, deadlines) flow back to the file. The file and the pm store converge to the same
 state.
+
+A file changes only what it can express. A check mark says done or not done, so it closes or
+opens an item, but work in progress, blocked work and canceled work keep their status. Tags of
+an item are replaced only by formats that carry them (`todotxt`, `jsonl`); the others can add
+some. `--status` and `--tags` still apply to every line. The same holds for `import --upsert`.
 
 ```bash
 pm todos sync TODO.md

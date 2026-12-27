@@ -2110,6 +2110,17 @@ export function resolveImportedTodoStatus(
   return sourceStatus?.trim() || mapStatusToPm(checked, closedAs, openAs);
 }
 
+/**
+ * Decide the status of an item that exists already. A checkbox knows only done and not done, so it changes the status
+ * only when it disagrees about that: work in progress, blocked work and canceled work stay what they are.
+ * A status in the source, or `--status` for the lines without a check mark, is an explicit wish and wins.
+ */
+function reconciledStatus(todo: NormalizedTodo, existing: ExistingTodoItem | undefined, opts: TodoImportOptions): string {
+  const imported = resolveImportedTodoStatus(todo.status, todo.checked, opts.closedAs, opts.openAs ?? "open");
+  if (existing?.status === undefined || todo.status?.trim() || (opts.openAs && !todo.checked)) return imported;
+  return isTerminalStatus(existing.status, opts.registry) === todo.checked ? existing.status : imported;
+}
+
 interface TodoImportResult {
   imported: number;
   skipped: number;
@@ -2467,14 +2478,19 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
     return sig ? index.bySig.get(sig)?.[0] : undefined;
   };
 
+  // todo.txt and JSON Lines carry the tags of an item, so their list is the whole truth. The other formats know nothing
+  // about them and may only add some.
+  const carriesTags = opts.format === "todotxt" || opts.format === "jsonl";
   for (const todos of parsedFiles) {
+    // In a file that pm-todos wrote, the headings Open and Done repeat the check mark. They are no tags.
+    const exported = todos.some((todo) => todo.pmId !== undefined);
     for (const todo of todos) {
       const tags = [...opts.extraTags];
       // Per-item tags (todo.txt +project/@context) carry through.
       for (const t of todo.tags) {
         if (t && !tags.includes(t)) tags.push(t);
       }
-      if (opts.sectionTags && todo.section) {
+      if (opts.sectionTags && todo.section && !(exported && /^(?:open|done)$/i.test(todo.section))) {
         const tag = sectionToTag(todo.section);
         if (tag && !tags.includes(tag)) tags.push(tag);
       }
@@ -2487,14 +2503,13 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
             ? String(todo.priority)
             : undefined;
 
-      const status = resolveImportedTodoStatus(todo.status, todo.checked, opts.closedAs, opts.openAs ?? "open");
-
       // Prefer the per-item type recovered from the round-trip ` [Type]` tag;
       // fall back to the import-wide `--type` (default "Task") for lines that
       // carry no provenance tag (hand-written todos).
       const itemType = todo.itemType ?? opts.itemType;
 
       const existing = resolveExisting(todo);
+      const status = reconciledStatus(todo, existing, opts);
 
       if (opts.dryRun) {
         const action = existing ? "update" : "create";
@@ -2544,7 +2559,11 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
             }
           }
           if (priority !== undefined && priority !== "") update.priority = priority;
-          if (tags.length > 0 || (opts.format === "todotxt" && opts.todoTxtMapping === "fidelity")) update.tags = tags.join(",");
+          if (!carriesTags) {
+            // The tag "todo" of a tool's list marks items that it created, not those it finds.
+            const added = tags.filter((tag) => !todo.tags.includes(tag) || opts.extraTags.includes(tag));
+            if (added.length > 0) update.addTags = added;
+          } else if (tags.length > 0 || opts.todoTxtMapping === "fidelity") update.tags = tags.join(",");
           if (todo.deadline) update.deadline = todo.deadline;
           if (opts.format === "jsonl") {
             if (todo.description !== undefined) update.description = todo.description;
