@@ -104,6 +104,7 @@ test("a filter does not hide a line whose title fits several items", async () =>
   writeFileSync(file, "- [ ] Deploy\n- [ ] Item open <!-- pm-open -->\n");
   assert.throws(() => run(["sync", file, "--filter", "status=open"]), /Ambiguous TODO rows/);
   assert.match(readFileSync(file, "utf8"), /^- \[ \] Deploy\n/, "the file is unchanged");
+  assert.throws(() => run(["sync", file, "--status", "", "--filter", "status=open"]), /Ambiguous TODO rows/);
   assert.doesNotMatch(JSON.stringify(run(["import", file, "--upsert", "--filter", "type=Issue"])), /"(?:updated|imported)":[1-9]/, "a line that the filter leaves out anyway is no problem");
   assert.doesNotMatch(JSON.stringify(run(["import", file, "--upsert", "--status", "in_progress", "--filter", "status=open"])), /"(?:updated|imported)":[1-9]/, "nor is one whose status the call names");
 });
@@ -116,9 +117,9 @@ test("a status filter looks at the status of the item, not at the check mark", a
   assert.deepEqual(await state(), { ...STATE, "pm-running": ["in_progress", "app,notify,now"] });
 });
 
-test("JSON Lines without tags keep the tags of the item in every mapping", async () => {
+test("JSON Lines without tags or a status keep those of the item", async () => {
   const { file, run, state } = await workspace();
-  writeFileSync(file, `${JSON.stringify({ id: "pm-running", title: "Item running", status: "in_progress", type: "Task" })}\n`);
+  writeFileSync(file, ["running", "closed"].map((name) => JSON.stringify({ id: `pm-${name}`, title: `Item ${name}`, type: "Task" })).join("\n"));
   run(["import", file, "--upsert", "--format", "jsonl", "--todotxt-mapping", "fidelity"]);
   assert.deepEqual(await state(), STATE);
 });

@@ -1980,6 +1980,8 @@ interface NormalizedTodo {
   checked: boolean;
   /** Exact pm status carried by lossless formats such as jsonl. */
   status?: string;
+  /** The format can name a status, but this line does not; `checked` means nothing then. */
+  withoutStatus?: boolean;
   text: string;
   priority?: number;
   tags: string[];
@@ -2033,9 +2035,15 @@ function parseFileToNormalized(
   if (format === "jsonl") {
     // Each line is a full PmItem JSON object; the upsert key is the carried pm
     // id (when present), making a jsonl round-trip idempotent under --upsert.
+    // The parser fills in "open". An item that exists already must not get that from a line that says nothing about it.
+    const named = md.split("\n").filter((line) => line.trim() !== "").map((line) => {
+      const { status } = JSON.parse(line) as { status?: unknown };
+      return typeof status === "string" && status.trim() !== "";
+    });
     return parseJsonl(md).map((item, i) => ({
       checked: mapPmStatusToChecked(item.status, registry),
-      status: item.status,
+      status: named[i] ? item.status : undefined,
+      ...(named[i] ? {} : { withoutStatus: true }),
       text: item.title,
       priority: item.priority,
       tags: item.tags ?? [],
@@ -2120,7 +2128,7 @@ export function resolveImportedTodoStatus(
 function reconciledStatus(todo: NormalizedTodo, existing: ExistingTodoItem | undefined, opts: TodoImportOptions): string {
   const imported = resolveImportedTodoStatus(todo.status, todo.checked, opts.closedAs, opts.openAs ?? "open");
   if (existing?.status === undefined || todo.status?.trim() || (opts.openAs && !todo.checked)) return imported;
-  return isTerminalStatus(existing.status, opts.registry) === todo.checked ? existing.status : imported;
+  return todo.withoutStatus || isTerminalStatus(existing.status, opts.registry) === todo.checked ? existing.status : imported;
 }
 
 /** The line at the top of a file that pm-todos wrote. Group 1 names the field of `--group-by sprint|type`. */
@@ -2448,7 +2456,7 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
         if (opts.typeFilter && (t.itemType ?? opts.itemType) !== opts.typeFilter) return false;
         // Without a status in the line or the call, it is that of the item. A title that fits several items has none, and
         // the check below refuses such a line.
-        const named = Boolean(t.status?.trim()) || (opts.openAs !== undefined && !t.checked);
+        const named = Boolean(t.status?.trim()) || Boolean(opts.openAs && !t.checked);
         if (!named && !t.pmId && (index.bySig.get(todoSignatureKey(t.text) ?? "")?.length ?? 0) > 1) return true;
         return !opts.statusFilter || reconciledStatus(t, resolveExisting(t), opts) === opts.statusFilter;
       });
