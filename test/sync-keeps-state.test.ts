@@ -82,6 +82,24 @@ test("an export grouped by sprint can move on without collecting sprint names", 
     run(["import", file, "--upsert"]);
     assert.deepEqual(await state(), STATE);
   }
+  writeFileSync(file, `${readFileSync(file, "utf8")}\n## Later\n\n- [ ] New line\n`);
+  const { previews } = run(["import", file, "--upsert", "--dry-run"]) as { previews: { title: string; tags: string[] }[] };
+  assert.deepEqual(previews.find(({ title }) => title === "New line")?.tags, ["later"], "a heading that the author adds is a tag");
+});
+
+test("a task list for GitHub can be read back without new tags", async () => {
+  const { file, run, state } = await workspace();
+  run(["export", "--format", "tasklist", "--output", file]);
+  run(["import", file, "--upsert"]);
+  assert.deepEqual(await state(), STATE);
+});
+
+test("a filter does not hide a line whose title fits several items", async () => {
+  const { client, file, run } = await workspace();
+  for (const id of ["one", "two"]) await client.create({ id, type: "Task", title: "Deploy", status: "blocked", blockedReason: "Waits" });
+  writeFileSync(file, "- [ ] Deploy\n- [ ] Item open <!-- pm-open -->\n");
+  assert.throws(() => run(["sync", file, "--filter", "status=open"]), /Ambiguous TODO rows/);
+  assert.match(readFileSync(file, "utf8"), /^- \[ \] Deploy\n/, "the file is unchanged");
 });
 
 test("a status filter looks at the status of the item, not at the check mark", async () => {

@@ -2131,11 +2131,15 @@ function exportMark(nowIso: string, groupBy = "status"): string {
   return `<!-- Exported from pm-cli on ${nowIso}${groupBy === "status" ? "" : `, grouped by ${groupBy}`} -->`;
 }
 
-/** Mark the lines below headings that pm-todos wrote: Open and Done, or every heading of a file grouped by a field. */
+/**
+ * Mark the lines below headings that pm-todos wrote: Open and Done, or in a file grouped by a field each heading that
+ * has an exported item below it. A heading that the author added has only new lines.
+ */
 function markOwnHeadings(source: string, todos: NormalizedTodo[]): NormalizedTodo[] {
   const mark = EXPORT_MARK_RE.exec(source);
   if (!mark) return todos;
-  return todos.map((todo) => todo.section !== undefined && (mark[1] || /^(?:open|done)$/i.test(todo.section)) ? { ...todo, ownHeading: true } : todo);
+  const own = mark[1] ? new Set(todos.filter((todo) => todo.pmId).map((todo) => todo.section)) : new Set(["Open", "Done"]);
+  return todos.map((todo) => todo.section !== undefined && own.has(todo.section) ? { ...todo, ownHeading: true } : todo);
 }
 
 interface TodoImportResult {
@@ -2441,6 +2445,8 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
     // or the import-wide --type default — the same values that get written.
     if (opts.statusFilter || opts.typeFilter) {
       todos = todos.filter((t) => {
+        // A title that fits several items has no status of its own. The check below refuses such a line.
+        if (!t.pmId && (index.bySig.get(todoSignatureKey(t.text) ?? "")?.length ?? 0) > 1) return true;
         const status = reconciledStatus(t, resolveExisting(t), opts);
         if (opts.statusFilter && status !== opts.statusFilter) return false;
         if (opts.typeFilter) {
@@ -2820,7 +2826,9 @@ async function buildTodoMarkdown(opts: TodoExportOptions): Promise<{ markdown: s
     return { markdown: renderCheckboxMarkdown(items, opts.metadata, priorityMap, opts.registry), count: items.length };
   }
   if (format === "tasklist") {
-    return { markdown: renderTaskList(items, groupBy ?? "status", opts.metadata, priorityMap, opts.registry), count: items.length };
+    const list = renderTaskList(items, groupBy ?? "status", opts.metadata, priorityMap, opts.registry);
+    // GitHub does not show the mark, but a later import needs it.
+    return { markdown: `${exportMark(new Date().toISOString(), groupBy)}\n\n${list}`, count: items.length };
   }
   // markdown
   if (groupBy && groupBy !== "status") {
