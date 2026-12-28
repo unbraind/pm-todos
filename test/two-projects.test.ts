@@ -117,7 +117,7 @@ test("a change in the file reaches the item, and what only the item has stays", 
     { title: "Four", status: "closed", closed_at: "2026-11-01T09:00:00.000Z" }, { title: "Five", status: "canceled", close_reason: "no", completed_at: "2026-11-01T09:00:00.000Z" }));
   const { Five } = await told(client);
   assert.deepEqual([Five!.status, Five!.close_reason, Five!.completed_at], ["canceled", "no", undefined], "a canceled item was not completed");
-  assert.match((begin.left_out as string[]).join(), /:5: completed_at was not written: the work of this item was not completed/u);
+  assert.match((begin.left_out as string[]).join(), /:5: completed_at was not written: pm keeps it only for closed items/u);
   assert.equal((await told(client)).Four!.completed_at, "2026-11-01T09:00:00.000Z", "a row that does not say when the work ended says at least when the item was closed");
   await client.update("cc-one", { comment: ["text=here"], estimatedMinutes: "5" });
   // Two and Three change places: each waits for the other.
@@ -250,6 +250,15 @@ test("a name means a row of the file first, also by the id that the row gets her
   assert.match((preview.left_out as string[]).join(), /parent kk-new was not written/u);
 });
 
+test("an item with a done status of the project arrives without the day that pm refuses for it", async () => {
+  const { path, client } = project("mm");
+  pm("--pm-path", path, "schema", "add-status", "accepted", "--role", "terminal_done", "--json");
+  const receipt = await load(path, rows("m1.jsonl", { title: "One", status: "accepted", close_reason: "fine", completed_at: "2026-12-01T09:00:00.000Z" }));
+  assert.deepEqual([receipt.imported, (receipt.left_out as string[]).length], [1, 1]);
+  const { One } = await told(client);
+  assert.deepEqual([One!.status, One!.close_reason], ["accepted", "fine"]);
+});
+
 test("a comment without an author does not take the one that another entry names", async () => {
   const { path, client } = project("ll");
   await load(path, rows("l1.jsonl", { id: "ll-one", title: "One", comments: [{ text: "kept", author: "bob" }, { text: "kept", author: "alice" }] }));
@@ -275,7 +284,7 @@ test("what cannot be read is told with its line, before and during an import", a
 test("a field goes to the option of the project or to the package that registers it", () => {
   const fields = resolveRuntimeFieldRegistry({ fields: [{ key: "cost_center", type: "number" }, { key: "used_by", type: "string", repeatable: true }] } as Parameters<typeof resolveRuntimeFieldRegistry>[0]);
   const left: string[] = [];
-  const options = detailOptions({ fields: { cost_center: 7, used_by: ["a", "b"], todos_kv: { a: "b" }, other: 1 } }, { done: false, fields, leaveOut: (what) => left.push(what) });
+  const options = detailOptions({ fields: { cost_center: 7, used_by: ["a", "b"], todos_kv: { a: "b" }, other: 1 } }, { closed: false, fields, leaveOut: (what) => left.push(what) });
   assert.deepEqual(options, { costCenter: "7", usedBy: ["a", "b"], field: ['todos_kv={"a":"b"}'] });
   assert.deepEqual(left, ["field other"]);
 });

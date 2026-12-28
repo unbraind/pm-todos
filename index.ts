@@ -2645,7 +2645,7 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
       const location = `${todo.file}:${todo.lineNumber}`;
       const reason = todo.details?.close_reason;
       const details = todo.details && detailOptions(todo.details, {
-        existing: existing?.details, done: opts.registry.terminal_done_statuses.has(status), fields: opts.fields,
+        existing: existing?.details, closed: status === opts.registry.close_status, fields: opts.fields,
         leaveOut: (what, why) => leaveOut(location, what, why),
       });
       const unread = [...todo.unread ?? [], ...(todo.oddTags ? [existing || todo.tags.length === 0 ? "tags" : "a part of tags"] : [])];

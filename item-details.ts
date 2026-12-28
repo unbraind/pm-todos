@@ -131,8 +131,8 @@ const pairs = ({ text: last, ...entry }: { text?: string; [key: string]: unknown
 export interface DetailTarget {
   /** The details that the item has now; none for a new item. */
   existing?: ItemDetails;
-  /** The work is done after this write. A canceled item has an end, but nothing was completed. */
-  done: boolean;
+  /** The item is closed after this write. pm takes a day of completion only for this status, not for a canceled one or one of the project. */
+  closed: boolean;
   /** The fields that this project declares. */
   fields: RuntimeFieldRegistry;
   /** Report a value that cannot be written here. */
@@ -150,7 +150,7 @@ export interface DetailTarget {
  * @returns Options for a create or an update; `field` is always a list.
  */
 export function detailOptions(details: ItemDetails, target: DetailTarget): Record<string, unknown> & { field: string[] } {
-  const { existing = {}, done, fields, leaveOut } = target;
+  const { existing = {}, closed, fields, leaveOut } = target;
   const options: Record<string, unknown> & { field: string[] } = { field: [] };
   const cleared: string[] = [];
   for (const key of VALUE_KEYS) {
@@ -161,8 +161,8 @@ export function detailOptions(details: ItemDetails, target: DetailTarget): Recor
   }
   // A tracker that does not say when the work ended knows at least when the item was closed.
   const ended = details.completed_at ?? details.closed_at;
-  if (done && ended && ended !== (existing.completed_at ?? existing.closed_at)) options.completedAt = ended;
-  if (!done && details.completed_at && details.completed_at !== existing.completed_at) leaveOut("completed_at", "the work of this item was not completed");
+  if (closed && ended && ended !== (existing.completed_at ?? existing.closed_at)) options.completedAt = ended;
+  if (!closed && details.completed_at && details.completed_at !== existing.completed_at) leaveOut("completed_at", "pm keeps it only for closed items");
   for (const [key, option] of LOGS) {
     // Two equal entries of a row are two entries of the item. One that names its author or time is matched before one that fits several.
     const known = [...existing[key] ?? []], found = new Set<LogEntry>();
