@@ -255,6 +255,8 @@ test("an item with a done status of the project arrives without the day that pm 
   pm("--pm-path", path, "schema", "add-status", "accepted", "--role", "terminal_done", "--json");
   const receipt = await load(path, rows("m1.jsonl", { title: "One", status: "accepted", close_reason: "fine", completed_at: "2026-12-01T09:00:00.000Z" }));
   assert.deepEqual([receipt.imported, (receipt.left_out as string[]).length], [1, 1]);
+  const day = await load(path, rows("m2.jsonl", { title: "Two", status: "accepted", closed_at: "2026-11-01T09:00:00.000Z" }));
+  assert.match((day.left_out as string[]).join(), /:1: closed_at was not written: pm keeps it only for closed items/u);
   const { One } = await told(client);
   assert.deepEqual([One!.status, One!.close_reason], ["accepted", "fine"]);
 });
