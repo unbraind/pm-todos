@@ -445,6 +445,10 @@ export interface TodoContextFocusItem {
   tags?: string[];
 }
 
+/**
+ * What the context command answers: counts over every matching item and a short list of the most urgent ones. The counts
+ * cover `totalMatched` items while `focus` holds at most the limit, so the two numbers differ once the limit cuts.
+ */
 export interface TodoContextSnapshot {
   generatedAt: string;
   filters: {
