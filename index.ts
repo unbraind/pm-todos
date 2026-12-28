@@ -2037,6 +2037,8 @@ interface NormalizedTodo {
   unread?: string[];
   /** The line says that the item has no tags. */
   withoutTags?: true;
+  /** Not every tag can be read. A new item gets the others, an existing one keeps its own. */
+  oddTags?: true;
 }
 
 /** Whether a JSON Lines row says that its item has no tags. */
@@ -2080,7 +2082,7 @@ function parseFileToNormalized(
       ...(named[i] ? {} : { withoutStatus: true }),
       text: item.title,
       priority: item.priority,
-      tags: readsAsTags(rows[i]!.row.tags) ? item.tags ?? [] : [],
+      tags: (item.tags ?? []).filter((tag) => tag.trim() !== ""),
       ...(readsAsNoTags(rows[i]!.row.tags) ? { withoutTags: true } : {}),
       deadline: item.deadline,
       indent: 0,
@@ -2098,7 +2100,8 @@ function parseFileToNormalized(
       kv: item.kv,
       todoTxtSource: item.todos_todotxt,
       details: item.details,
-      unread: [...unreadDetails(rows[i]!.row), ...(readsAsTags(rows[i]!.row.tags) ? [] : ["tags"])],
+      unread: unreadDetails(rows[i]!.row),
+      ...(readsAsTags(rows[i]!.row.tags) ? {} : { oddTags: true }),
     }));
   }
 
@@ -2645,7 +2648,8 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
         existing: existing?.details, terminal, fields: opts.fields,
         leaveOut: (what, why) => leaveOut(location, what, why),
       });
-      for (const what of todo.unread ?? []) leaveOut(location, what, "it has no value that pm-todos can read");
+      const unread = [...todo.unread ?? [], ...(todo.oddTags ? [existing || todo.tags.length === 0 ? "tags" : "a part of tags"] : [])];
+      for (const what of unread) leaveOut(location, what, "it has no value that pm-todos can read");
       if (opts.dryRun) {
         const action = existing ? "update" : "create";
         previews.push({
@@ -2698,7 +2702,7 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
             // The tag "todo" of a tool's list marks items that it created, not those it finds.
             const added = tags.filter((tag) => !todo.tags.includes(tag) || opts.extraTags.includes(tag));
             if (added.length > 0) update.addTags = added;
-          } else if (tags.length > 0 || todo.withoutTags || (opts.format === "todotxt" && opts.todoTxtMapping === "fidelity")) update.tags = tags.join(",");
+          } else if (!todo.oddTags && (tags.length > 0 || todo.withoutTags || (opts.format === "todotxt" && opts.todoTxtMapping === "fidelity"))) update.tags = tags.join(",");
           if (todo.deadline) update.deadline = todo.deadline;
           if (opts.format === "jsonl") {
             if (todo.description !== undefined) update.description = todo.description;

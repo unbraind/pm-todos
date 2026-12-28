@@ -224,6 +224,10 @@ test("top-level values and fields clear too, and a list that cannot be read clea
   assert.deepEqual([(await told(client)).One!.tags, (await told(client)).One!.cost_center], [["a"], "7"]);
   for (const tags of [42, true, "a,b", [""], ["b", ""]]) assert.equal(((await load(path, rows("j2b.jsonl", { id: "jj-one", title: "One", tags }))).left_out as string[]).length, 1, String(tags));
   assert.deepEqual((await told(client)).One!.tags, ["a"]);
+  // A new item has no tags to protect, so it gets those that can be read.
+  const fresh = await load(path, rows("j2c.jsonl", { title: "New", tags: ["b", null, ""] }));
+  assert.match((fresh.left_out as string[]).join(), /:1: a part of tags was not written/u);
+  assert.deepEqual((await told(client)).New!.tags, ["b"]);
   assert.deepEqual(await load(path, rows("j3.jsonl", { ...row, assignee: "", deadline: "", sprint: "", creationDate: "", completionDate: "", tags: [], fields: { cost_center: "" } })), { imported: 0, updated: 1, skipped: 0 });
   const { One } = await told(client);
   assert.deepEqual([One!.assignee, One!.deadline, One!.sprint, One!.tags, One!.cost_center], [undefined, undefined, undefined, [], undefined]);
