@@ -6,6 +6,10 @@
 
 - A sync of a TODO file resets statuses and deletes tags ([pm-todos-sync-keeps-state](https://github.com/unbraind/pm-todos/blob/main/.agents/pm/issues/pm-todos-sync-keeps-state.toon))
 
+### Other
+
+- Describe the declarations that the docstring check did not see ([pm-todos-docstrings-after-interfaces](https://github.com/unbraind/pm-todos/blob/main/.agents/pm/chores/pm-todos-docstrings-after-interfaces.toon))
+
 ### Dependencies
 
 - Bump unbraind/pm-ops/.github/workflows/daily-release.yml ([#299](https://github.com/unbraind/pm-todos/pull/299))
