@@ -222,7 +222,7 @@ test("top-level values and fields clear too, and a list that cannot be read clea
   const odd = await load(path, rows("j2.jsonl", { id: "jj-one", title: "One", tags: [null], fields: { cost_center: null } }));
   assert.deepEqual((odd.left_out as string[]).map((line) => line.replace(/^.*?:1: /u, "")), ["tags was not written: it has no value that pm-todos can read"]);
   assert.deepEqual([(await told(client)).One!.tags, (await told(client)).One!.cost_center], [["a"], "7"]);
-  for (const tags of [42, true, "a,b", [""]]) assert.equal(((await load(path, rows("j2b.jsonl", { id: "jj-one", title: "One", tags }))).left_out as string[]).length, 1, String(tags));
+  for (const tags of [42, true, "a,b", [""], ["b", ""]]) assert.equal(((await load(path, rows("j2b.jsonl", { id: "jj-one", title: "One", tags }))).left_out as string[]).length, 1, String(tags));
   assert.deepEqual((await told(client)).One!.tags, ["a"]);
   assert.deepEqual(await load(path, rows("j3.jsonl", { ...row, assignee: "", deadline: "", sprint: "", creationDate: "", completionDate: "", tags: [], fields: { cost_center: "" } })), { imported: 0, updated: 1, skipped: 0 });
   const { One } = await told(client);

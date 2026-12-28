@@ -2080,7 +2080,7 @@ function parseFileToNormalized(
       ...(named[i] ? {} : { withoutStatus: true }),
       text: item.title,
       priority: item.priority,
-      tags: item.tags ?? [],
+      tags: readsAsTags(rows[i]!.row.tags) ? item.tags ?? [] : [],
       ...(readsAsNoTags(rows[i]!.row.tags) ? { withoutTags: true } : {}),
       deadline: item.deadline,
       indent: 0,
