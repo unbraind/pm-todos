@@ -217,14 +217,17 @@ test("an empty value clears, and sync keeps relations to items that are gone", a
 
 test("top-level values and fields clear too, and a list that cannot be read clears nothing", async () => {
   const { path, client } = project("jj", "cost_center");
-  const row = { id: "jj-one", title: "One", assignee: "bob", deadline: "2027-01-01", sprint: "S1", tags: ["a"], fields: { cost_center: "7" } };
+  const row = { id: "jj-one", title: "One", assignee: "bob", deadline: "2027-01-01", sprint: "S1", creationDate: "2026-01-01", completionDate: "2026-01-02", tags: ["a"], fields: { cost_center: "7" } };
   await load(path, rows("j1.jsonl", row));
   const odd = await load(path, rows("j2.jsonl", { id: "jj-one", title: "One", tags: [null], fields: { cost_center: null } }));
   assert.deepEqual((odd.left_out as string[]).map((line) => line.replace(/^.*?:1: /u, "")), ["tags was not written: it has no value that pm-todos can read"]);
   assert.deepEqual([(await told(client)).One!.tags, (await told(client)).One!.cost_center], [["a"], "7"]);
-  assert.deepEqual(await load(path, rows("j3.jsonl", { ...row, assignee: "", deadline: "", sprint: "", tags: [], fields: { cost_center: "" } })), { imported: 0, updated: 1, skipped: 0 });
+  for (const tags of [42, true, "a,b", [""]]) assert.equal(((await load(path, rows("j2b.jsonl", { id: "jj-one", title: "One", tags }))).left_out as string[]).length, 1, String(tags));
+  assert.deepEqual((await told(client)).One!.tags, ["a"]);
+  assert.deepEqual(await load(path, rows("j3.jsonl", { ...row, assignee: "", deadline: "", sprint: "", creationDate: "", completionDate: "", tags: [], fields: { cost_center: "" } })), { imported: 0, updated: 1, skipped: 0 });
   const { One } = await told(client);
   assert.deepEqual([One!.assignee, One!.deadline, One!.sprint, One!.tags, One!.cost_center], [undefined, undefined, undefined, [], undefined]);
+  assert.ok(!/creationDate|completionDate/u.test(readFileSync(await save(path, "j4.jsonl"), "utf8")));
 });
 
 test("a name means a row of the file first, also by the id that the row gets here", async () => {
@@ -233,6 +236,9 @@ test("a name means a row of the file first, also by the id that the row gets her
   assert.deepEqual(await load(path, rows("k1.jsonl", { id: "legal", title: "Legal" }, { id: "kk-one", title: "One", blocked_by: "legal" }, { title: "Two", parent: "kk-legal" })), { imported: 2, updated: 1, skipped: 0 });
   const items = await told(client);
   assert.deepEqual([items.One!.blocked_by, items.Two!.parent], ["Legal", "Legal"]);
+  // A preview makes up no id for a new row that has none.
+  const preview = await load(path, rows("k2.jsonl", { title: "Without an id" }, { title: "Three", parent: "kk-new" }), { dryRun: true });
+  assert.match((preview.left_out as string[]).join(), /parent kk-new was not written/u);
 });
 
 test("a comment without an author does not take the one that another entry names", async () => {

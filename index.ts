@@ -2039,6 +2039,12 @@ interface NormalizedTodo {
   withoutTags?: true;
 }
 
+/** Whether a JSON Lines row says that its item has no tags. */
+const readsAsNoTags = (tags: unknown): boolean => tags === "" || (Array.isArray(tags) && tags.length === 0);
+/** Whether every tag of a JSON Lines row can be read. A missing or null value says nothing. */
+const readsAsTags = (tags: unknown): boolean =>
+  tags === undefined || tags === null || readsAsNoTags(tags) || (Array.isArray(tags) && tags.every((tag) => typeof tag === "string" && tag.trim() !== ""));
+
 /**
  * Read+parse one file into normalized todos for either supported format. For
  * todo.txt, `+project`/`@context` become tags and `due:` becomes the deadline.
@@ -2075,7 +2081,7 @@ function parseFileToNormalized(
       text: item.title,
       priority: item.priority,
       tags: item.tags ?? [],
-      ...(Array.isArray(rows[i]!.row.tags) && (rows[i]!.row.tags as unknown[]).length === 0 ? { withoutTags: true } : {}),
+      ...(readsAsNoTags(rows[i]!.row.tags) ? { withoutTags: true } : {}),
       deadline: item.deadline,
       indent: 0,
       lineNumber: rows[i]!.lineNumber,
@@ -2092,7 +2098,7 @@ function parseFileToNormalized(
       kv: item.kv,
       todoTxtSource: item.todos_todotxt,
       details: item.details,
-      unread: [...unreadDetails(rows[i]!.row), ...(((rows[i]!.row.tags ?? []) as unknown[]).length > (item.tags ?? []).length ? ["tags"] : [])],
+      unread: [...unreadDetails(rows[i]!.row), ...(readsAsTags(rows[i]!.row.tags) ? [] : ["tags"])],
     }));
   }
 
@@ -2516,7 +2522,7 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
   const related: RowRelations[] = [];
   /** Remember the item of a line for its relations and for those of other lines. */
   const follow = (todo: NormalizedTodo, location: string, existing: ExistingTodoItem | undefined, item: string): void => {
-    // A relation can name a row by its id in the file or by the one that it has here.
+    // A relation can name a row by its id in the file or by the one that it has here. In a preview, a new row without an id has none.
     for (const name of [todo.pmId, item]) if (name && !written.has(name)) written.set(name, item);
     if (todo.details) related.push({ location, item, details: todo.details, existing: existing?.details });
   };
@@ -2665,7 +2671,7 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
         );
         if (action === "update") updated++;
         else imported++;
-        follow(todo, location, existing, existing?.pmId ?? normalizeItemId(todo.pmId ?? "new", opts.idPrefix));
+        follow(todo, location, existing, existing?.pmId ?? (todo.pmId ? normalizeItemId(todo.pmId, opts.idPrefix) : ""));
         continue;
       }
 
@@ -2702,7 +2708,8 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
             // Times that are the item's own need no copy, which would hide later ones from the next export.
             const times = todo.createdAt !== undefined && todo.createdAt === existing.createdAt ? { createdAt: undefined, updatedAt: undefined } : {};
             update.field = [...jsonlImportFields({ ...todo, ...times }), ...(details?.field ?? [])];
-            const cleared = (["assignee", "deadline", "sprint"] as const).filter((key) => todo[key]?.trim() === "");
+            const cleared = ([["assignee", "assignee"], ["deadline", "deadline"], ["sprint", "sprint"], ["creationDate", "todos_creation_date"], ["completionDate", "todos_completion_date"]] as const)
+              .flatMap(([key, field]) => todo[key]?.trim() === "" ? [field] : []);
             if (cleared.length > 0) update.unset = [...(update.unset ?? []), ...cleared];
             // An older version stored the item without the id that it came with. Later files can name only that one.
             if (todo.pmId && todo.pmId !== existing.pmId && !existing.details?.source_id && normalizeItemId(todo.pmId, opts.idPrefix) === existing.pmId) {
