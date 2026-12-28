@@ -236,13 +236,15 @@ came with. So `--upsert` finds it again when you import the file once more, and 
 bring the export of the new project back to the first one.
 
 What a project cannot take is reported and listed under `left_out` in the result, for example a
-parent that is in neither the file nor the tracker, or a field that the project does not declare
-(`pm schema add-field`). The item itself is imported. `sync` then leaves the file as it is and
-ends with an error, because writing it anew would delete what was left out.
+parent that is in neither the file nor the tracker, a field that the project does not declare
+(`pm schema add-field`), or a comment without a text. The item itself is imported, and
+`--dry-run` lists the same beforehand. `sync` then leaves the file as it is and ends with an
+error, because writing it anew would delete what was left out.
 
-**What wins.** A value in the row replaces the one in the item, so export before you edit. A key
-that the row does not have changes nothing. Comments, notes, learnings and dependencies are only
-added, never removed.
+**What wins.** A value in the row replaces the one in the item, so export before you edit. An
+empty text or an empty list of `tags` clears the value. A key that the row does not have, or that
+is `null`, changes nothing. Comments, notes, learnings and dependencies are only added, never
+removed.
 
 Rich fields (`description`, `assignee`, `sprint`, todo dates, source timestamps, and `kv`)
 also survive an installed-package import/store/export cycle. pm-todos uses namespaced SDK

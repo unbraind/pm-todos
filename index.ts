@@ -1,5 +1,5 @@
 import { TODO_ITEM_FIELDS } from "./workspace.ts";
-import { detailOptions, readItemDetails, readRowDetails, writeRelations, type ItemDetails, type RowRelations } from "./item-details.ts";
+import { detailOptions, readItemDetails, readRowDetails, unreadDetails, writeRelations, type ItemDetails, type RowRelations } from "./item-details.ts";
 // pm-todos — Markdown TODO round-trip for pm-cli
 
 import type {
@@ -2032,8 +2032,11 @@ interface NormalizedTodo {
   completionDate?: string;
   kv?: Record<string, string>;
   todoTxtSource?: string;
-  /** What else a JSON Lines row says about the item. */
+  /** What else a JSON Lines row says about the item, and what of it cannot be read. */
   details?: ItemDetails;
+  unread?: string[];
+  /** The line says that the item has no tags. */
+  withoutTags?: true;
 }
 
 /**
@@ -2063,10 +2066,8 @@ function parseFileToNormalized(
     // Each line is a full PmItem JSON object; the upsert key is the carried pm
     // id (when present), making a jsonl round-trip idempotent under --upsert.
     // The parser fills in "open". An item that exists already must not get that from a line that says nothing about it.
-    const named = md.split("\n").filter((line) => line.trim() !== "").map((line) => {
-      const { status } = JSON.parse(line) as { status?: unknown };
-      return typeof status === "string" && status.trim() !== "";
-    });
+    const rows = md.split("\n").flatMap((line, i) => line.trim() === "" ? [] : [{ lineNumber: i + 1, row: JSON.parse(line) as Record<string, unknown> }]);
+    const named = rows.map(({ row: { status } }) => typeof status === "string" && status.trim() !== "");
     return parseJsonl(md).map((item, i) => ({
       checked: mapPmStatusToChecked(item.status, registry),
       status: named[i] ? item.status : undefined,
@@ -2074,9 +2075,10 @@ function parseFileToNormalized(
       text: item.title,
       priority: item.priority,
       tags: item.tags ?? [],
+      ...(item.tags?.length === 0 ? { withoutTags: true } : {}),
       deadline: item.deadline,
       indent: 0,
-      lineNumber: i + 1,
+      lineNumber: rows[i]!.lineNumber,
       file,
       pmId: item.id || undefined,
       itemType: item.type,
@@ -2090,6 +2092,7 @@ function parseFileToNormalized(
       kv: item.kv,
       todoTxtSource: item.todos_todotxt,
       details: item.details,
+      unread: unreadDetails(rows[i]!.row),
     }));
   }
 
@@ -2228,6 +2231,9 @@ export interface ExistingTodoItem {
   description?: string;
   /** What the item has beyond its TODO fields, to write only what differs. */
   details?: ItemDetails;
+  /** When the item was created here, and at its source if an import brought it. */
+  createdAt?: string;
+  sourceCreatedAt?: string;
 }
 
 /**
@@ -2255,7 +2261,7 @@ export function todoSignatureKey(title: string, section?: string): string | unde
  * workspace items:
  *   - byId:  pm id  → existing item (exact match on the embedded comment id)
  *   - bySig: title signature → all existing matches (fallback candidates)
- *   - bySource: id in the tracker that an import came from → its item here
+ *   - bySource: id in the tracker that an import came from → its items here
  *
  * Preserve every signature match so imports can refuse ambiguous titles before
  * writing. The id index uses the exact id embedded by the exporter.
@@ -2263,11 +2269,11 @@ export function todoSignatureKey(title: string, section?: string): string | unde
 export function buildExistingTodoIndex(items: PmItem[]): {
   byId: Map<string, ExistingTodoItem>;
   bySig: Map<string, ExistingTodoItem[]>;
-  bySource: Map<string, ExistingTodoItem>;
+  bySource: Map<string, ExistingTodoItem[]>;
 } {
   const byId = new Map<string, ExistingTodoItem>();
   const bySig = new Map<string, ExistingTodoItem[]>();
-  const bySource = new Map<string, ExistingTodoItem>();
+  const bySource = new Map<string, ExistingTodoItem[]>();
   for (const item of items) {
     if (!item.id) continue;
     const entry: ExistingTodoItem = {
@@ -2276,10 +2282,12 @@ export function buildExistingTodoIndex(items: PmItem[]): {
       title: item.title,
       description: item.description,
       details: item.details,
+      createdAt: item.created_at,
+      sourceCreatedAt: item.todos_source_created_at,
     };
     byId.set(item.id, entry);
     const source = item.details?.source_id;
-    if (source && !bySource.has(source)) bySource.set(source, entry);
+    if (source) bySource.set(source, [...(bySource.get(source) ?? []), entry]);
     // Section headings do not reliably identify stored items; use title alone.
     const sigNoSection = todoSignatureKey(item.title ?? "");
     if (sigNoSection) bySig.set(sigNoSection, [...(bySig.get(sigNoSection) ?? []), entry]);
@@ -2287,23 +2295,31 @@ export function buildExistingTodoIndex(items: PmItem[]): {
   return { byId, bySig, bySource };
 }
 
+/** What a line or a relation says about the item that it means. */
+type TodoIdentity = { id: string; sourceId?: string; createdAt?: string };
+
 /**
- * Find the item that an id in a file stands for.
+ * Find the items that an id in a file stands for.
  *
- * In another tracker, an item is stored behind that tracker's prefix (JSON Lines)
- * or with a new id (markdown), and it remembers the id that it came with. On the
- * way back, a JSON Lines row names the id that the item had here.
+ * An item keeps the id that it had in the tracker it came from. On the way back,
+ * a JSON Lines row names the id that the item had here. Older versions stored only
+ * an id behind the prefix of the new tracker, which another item can have by
+ * chance. So that one counts only with the same time of creation.
  *
  * @param index - The items of this tracker.
  * @param prefix - The start of every id in this tracker.
- * @param id - The id in the file.
- * @param sourceId - The id that the item had before it came into the file's tracker.
- * @returns The item, or nothing when none belongs to this id.
+ * @param identity - The id in the file, the id before it, and the time of creation.
+ * @returns The items: none, one, or several after imports without `--upsert`.
  */
-export function findTodoItem(
-  { byId, bySource }: Pick<ReturnType<typeof buildExistingTodoIndex>, "byId" | "bySource">, prefix: string, id: string, sourceId?: string,
-): ExistingTodoItem | undefined {
-  return byId.get(id) ?? bySource.get(id) ?? byId.get(normalizeItemId(id, prefix)) ?? (sourceId ? byId.get(sourceId) : undefined);
+export function findTodoItems(
+  { byId, bySource }: Pick<ReturnType<typeof buildExistingTodoIndex>, "byId" | "bySource">, prefix: string, { id, sourceId, createdAt }: TodoIdentity,
+): ExistingTodoItem[] {
+  const own = byId.get(id);
+  if (own) return [own];
+  const imported = bySource.get(id);
+  if (imported) return imported;
+  const before = (sourceId ? byId.get(sourceId) : undefined) ?? byId.get(normalizeItemId(id, prefix));
+  return before && (before.pmId === sourceId || (createdAt !== undefined && before.sourceCreatedAt === createdAt)) ? [before] : [];
 }
 
 /** Pull the created item id out of `pm --json create` output (shape varies). */
@@ -2498,11 +2514,19 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
   // The item of each id in the files, and the rows whose relations follow once every row has its item.
   const written = new Map<string, string>();
   const related: RowRelations[] = [];
+  /** Remember the item of a line for its relations and for those of other lines. */
+  const follow = (todo: NormalizedTodo, location: string, existing: ExistingTodoItem | undefined, item: string): void => {
+    if (todo.pmId && !written.has(todo.pmId)) written.set(todo.pmId, item);
+    if (todo.details) related.push({ location, item, details: todo.details, existing: existing?.details });
+  };
 
+  /** The items that a line with an id can mean. */
+  const withId = (todo: NormalizedTodo, id: string): ExistingTodoItem[] =>
+    findTodoItems(index, opts.idPrefix, { id, sourceId: todo.details?.source_id, createdAt: todo.createdAt });
   /** Resolve embedded ids exactly; idless rows use the validated title match. */
   const resolveExisting = (todo: NormalizedTodo): ExistingTodoItem | undefined => {
     if (!opts.upsert) return undefined;
-    if (todo.pmId) return findTodoItem(index, opts.idPrefix, todo.pmId, todo.details?.source_id);
+    if (todo.pmId) return withId(todo, todo.pmId)[0];
     const sig = todoSignatureKey(todo.text);
     return sig ? index.bySig.get(sig)?.[0] : undefined;
   };
@@ -2545,7 +2569,10 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
     for (const todo of parsedFiles.flat()) {
       const location = `${todo.file}:${todo.lineNumber}`;
       const sig = todo.pmId ? undefined : todoSignatureKey(todo.text);
-      const matches = sig ? index.bySig.get(sig) : undefined;
+      const matches = sig ? index.bySig.get(sig) : todo.pmId ? withId(todo, todo.pmId) : undefined;
+      if (matches && matches.length > 1) {
+        conflicts.push(`${location} matches multiple existing items: ${matches.map((item) => item.pmId).join(", ")}`);
+      }
       if (sig) {
         const previous = incomingBySig.get(sig);
         if (previous) {
@@ -2553,11 +2580,9 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
         } else {
           incomingBySig.set(sig, todo);
         }
-        if (matches && matches.length > 1) {
-          conflicts.push(`${location} matches multiple existing items: ${matches.map((item) => item.pmId).join(", ")}`);
-        }
       }
-      const target = resolveExisting(todo)?.pmId ?? todo.pmId;
+      // A new item of a JSON Lines row gets its id behind the prefix of this tracker, so two spellings can mean one item.
+      const target = matches?.[0]?.pmId ?? (todo.pmId && opts.format === "jsonl" ? normalizeItemId(todo.pmId, opts.idPrefix) : todo.pmId);
       if (target === undefined) continue;
       const claimant = incomingByTarget.get(target);
       if (claimant) {
@@ -2606,6 +2631,14 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
       const existing = resolveExisting(todo);
       const status = reconciledStatus(todo, existing, opts);
 
+      const terminal = isTerminalStatus(status, opts.registry);
+      const location = `${todo.file}:${todo.lineNumber}`;
+      const reason = todo.details?.close_reason;
+      const details = todo.details && detailOptions(todo.details, {
+        existing: existing?.details, terminal, fields: opts.fields,
+        leaveOut: (what, why) => leaveOut(location, what, why),
+      });
+      for (const what of todo.unread ?? []) leaveOut(location, what, "it has no value that pm-todos can read");
       if (opts.dryRun) {
         const action = existing ? "update" : "create";
         previews.push({
@@ -2631,16 +2664,10 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
         );
         if (action === "update") updated++;
         else imported++;
+        follow(todo, location, existing, existing?.pmId ?? normalizeItemId(todo.pmId ?? "new", opts.idPrefix));
         continue;
       }
 
-      const terminal = isTerminalStatus(status, opts.registry);
-      const location = `${todo.file}:${todo.lineNumber}`;
-      const reason = todo.details?.close_reason;
-      const details = todo.details && detailOptions(todo.details, {
-        existing: existing?.details, terminal, fields: opts.fields,
-        leaveOut: (what, why) => leaveOut(location, what, why),
-      });
       let itemId: string | undefined;
       try {
         if (existing) {
@@ -2664,14 +2691,16 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
             // The tag "todo" of a tool's list marks items that it created, not those it finds.
             const added = tags.filter((tag) => !todo.tags.includes(tag) || opts.extraTags.includes(tag));
             if (added.length > 0) update.addTags = added;
-          } else if (tags.length > 0 || (opts.format === "todotxt" && opts.todoTxtMapping === "fidelity")) update.tags = tags.join(",");
+          } else if (tags.length > 0 || todo.withoutTags || (opts.format === "todotxt" && opts.todoTxtMapping === "fidelity")) update.tags = tags.join(",");
           if (todo.deadline) update.deadline = todo.deadline;
           if (opts.format === "jsonl") {
             if (todo.description !== undefined) update.description = todo.description;
             if (todo.assignee) update.assignee = todo.assignee;
             if (todo.sprint) update.sprint = todo.sprint;
             Object.assign(update, details);
-            update.field = [...jsonlImportFields(todo), ...(details?.field ?? [])];
+            // Times that are the item's own need no copy, which would hide later ones from the next export.
+            const times = todo.createdAt !== undefined && todo.createdAt === existing.createdAt ? { createdAt: undefined, updatedAt: undefined } : {};
+            update.field = [...jsonlImportFields({ ...todo, ...times }), ...(details?.field ?? [])];
           }
           if (opts.format === "todotxt") {
             if (opts.todoTxtMapping === "fidelity") {
@@ -2728,33 +2757,16 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
             create.field = [...jsonlImportFields(todo), ...(details?.field ?? [])];
           }
           if (opts.format === "todotxt") create.field = jsonlImportFields(todo);
-          // The item gets another id than the file names, so it remembers that one for the next import.
-          if (todo.pmId && (create.id === undefined || normalizeItemId(todo.pmId, opts.idPrefix) !== todo.pmId)) {
-            create.field = [...(create.field ?? []), `todos_source_id=${todo.pmId}`];
-          }
+          // An item with another id than the file names remembers that one for the next import. With the same id, it keeps the one before.
+          const renamed = todo.pmId !== undefined && (create.id === undefined || normalizeItemId(todo.pmId, opts.idPrefix) !== todo.pmId);
+          const source = renamed ? todo.pmId : todo.details?.source_id;
+          if (source) create.field = [...(create.field ?? []), `todos_source_id=${source}`];
           const result = await opts.client.create(create);
           imported++;
           itemId = result.item.id;
           // pm up to 2026.12.25 creates a canceled item without the reason that it was given.
           if (create.closeReason && result.item.close_reason !== create.closeReason) {
             await opts.client.update(itemId, { closeReason: create.closeReason });
-          }
-
-          // Keep exact-id and fallback lookups current after creating an item.
-          if (opts.upsert) {
-            const createdId = result.item.id;
-            if (createdId) {
-              const entry: ExistingTodoItem = {
-                pmId: createdId,
-                status,
-                title: todo.text,
-                description: importDescription,
-              };
-              index.byId.set(createdId, entry);
-              if (todo.pmId && !index.bySource.has(todo.pmId)) index.bySource.set(todo.pmId, entry);
-              const sig = todoSignatureKey(todo.text);
-              if (sig) index.bySig.set(sig, [...(index.bySig.get(sig) ?? []), entry]);
-            }
           }
         }
       } catch (err: unknown) {
@@ -2767,17 +2779,17 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
         dropped.push({ file: todo.file ?? "stdin", line: todo.lineNumber, title: todo.text, reason: msg });
         skipped++;
       }
-      if (itemId === undefined) continue;
-      if (todo.pmId && !written.has(todo.pmId)) written.set(todo.pmId, itemId);
-      if (todo.details) related.push({ location, item: itemId, details: todo.details, existing: existing?.details });
+      if (itemId !== undefined) follow(todo, location, existing, itemId);
     }
   }
 
-  if (related.some(({ details: { parent, blocked_by, dependencies } }) => parent || blocked_by || dependencies)) {
+  if (related.some(({ details: { parent, blocked_by, dependencies } }) => parent !== undefined || blocked_by !== undefined || dependencies)) {
     // A name that is no row of the files means an item of this tracker.
     const known = opts.upsert ? index : buildExistingTodoIndex(await readCompletePmItems(opts.client, "the relations of the rows"));
-    await writeRelations(opts.client, related,
-      (name) => written.get(name) ?? findTodoItem(known, opts.idPrefix, name)?.pmId,
+    await writeRelations(opts.dryRun ? undefined : opts.client, related, (name) => {
+      const items = written.has(name) ? [] : findTodoItems(known, opts.idPrefix, { id: name });
+      return written.get(name) ?? (items.length === 1 ? items[0]!.pmId : undefined);
+    },
       ({ location }, what, why) => leaveOut(location, what, why));
   }
 
@@ -3466,7 +3478,7 @@ export default defineExtension({
       if (dryRun) {
         const updPart = upsert ? `, update ${updated}` : "";
         console.error(`[dry-run] Would import ${imported}${updPart} TODO item(s), skip ${skipped}.`);
-        return { dryRun: true, wouldImport: imported, wouldUpdate: updated, wouldSkip: skipped, previews };
+        return { dryRun: true, wouldImport: imported, wouldUpdate: updated, wouldSkip: skipped, previews, ...(leftOut.length > 0 ? { left_out: leftOut } : {}) };
       }
 
       const droppedLines = dropped;

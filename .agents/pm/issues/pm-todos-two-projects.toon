@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags: []
 created_at: "2026-12-28T17:04:26.031Z"
-updated_at: "2026-12-28T17:29:07.416Z"
+updated_at: "2026-12-28T17:43:07.770Z"
 closed_at: "2026-12-28T17:29:06.275Z"
 completed_at: "2026-12-28T17:29:06.275Z"
 author: claude-orchestrator
@@ -16,8 +16,9 @@ repro_steps: pm todos export --format jsonl --output t.jsonl in project a; pm to
 resolution: "The JSON Lines row carries texts, plans, evidence, relations, logs and further fields. Relations follow once every row has its item. An item remembers the id that it came with, so a repeated import and the way back find it. Anything a project cannot take is listed, and sync then keeps the file. Items name the source file without a folder of the machine."
 expected_result: "Everything that an item says arrives, a second import changes nothing, and the way back finds the first items."
 actual_result: "A project with hierarchy, blockers, logs and a custom field arrives without a difference; the second import creates nothing (test/two-projects.test.ts)."
-comments[1]{created_at,author,text}:
+comments[2]{created_at,author,text}:
   "2026-12-28T17:29:05.072Z",claude-orchestrator,"Checked with the packed package on the project of the report (11 items, pm 2026.12.28): after the import only the importing author, the import time and the origin mark of the links differ. The full suite passed at quick depth (491 tests, one counter adjusted)."
+  "2026-12-28T17:43:07.769Z",claude-orchestrator,"Review round 1 (12 points, all fixed): an id behind the own prefix counts only with the same time of creation; several items for one id are refused; every row is matched before the first write; a restored item keeps the id it came with; empty values and tags clear; unreadable entries are listed; equal comments stay two; one word as blocker is a reason; own times are not copied; line numbers count empty lines; --dry-run lists what would be left out."
 files[4]{path,scope}:
   index.ts,project
   item-details.ts,project

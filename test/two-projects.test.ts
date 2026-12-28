@@ -5,10 +5,11 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { before } from "node:test";
 
-import { PmClient } from "@unbrained/pm-cli/sdk";
+import { PmClient, resolveRuntimeFieldRegistry } from "@unbrained/pm-cli/sdk";
 import { createExtensionTestHarness, type ExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
 
 import extension from "../index.ts";
+import { detailOptions } from "../item-details.ts";
 import { packExtension } from "./packed-fixture.ts";
 import { cliWorkspace } from "./support/workspaces.ts";
 
@@ -96,8 +97,16 @@ test("JSON Lines carries a project with its hierarchy, blockers, texts, logs and
   assert.deepEqual(await load(b.path, first), { imported: 0, updated: 7, skipped: 0 }, "a second import finds every item again");
   assert.deepEqual((await b.client.listAllComplete({ includeBody: true })).items.map(({ updated_at: _, ...item }) => item), items.items.map(({ updated_at: _, ...item }) => item));
 
-  assert.deepEqual(await load(a.path, await save(b.path, "b.jsonl")), { imported: 0, updated: 7, skipped: 0 }, "the way back finds the first items");
+  const back = await save(b.path, "b.jsonl");
+  assert.deepEqual(await load(a.path, back), { imported: 0, updated: 7, skipped: 0 }, "the way back finds the first items");
   assert.deepEqual(await told(a.client), before_);
+  // The times of the first items are their own. A copy of them would hide later ones from the next export.
+  assert.ok(!JSON.stringify((await a.client.listAllComplete()).items).includes("todos_source_"));
+
+  // Restored in a new tracker with the same prefix, the items still know the first project.
+  const restored = project("bb", "cost_center");
+  assert.deepEqual(await load(restored.path, back), { imported: 7, updated: 0, skipped: 0 });
+  assert.deepEqual(await load(restored.path, first), { imported: 0, updated: 7, skipped: 0 });
 });
 
 test("a change in the file reaches the item, and what only the item has stays", async () => {
@@ -126,7 +135,7 @@ test("a change in the file reaches the item, and what only the item has stays", 
 test("what another project cannot take is told, and sync leaves the file as it is", async () => {
   const { path, client } = project("dd");
   const row = { id: "aa-one", title: "One", status: "open", parent: "aa-gone", blocked_by: "aa-lost", dependencies: [{ id: "aa-gone", kind: "blocked_by" }, { id: "aa-one", kind: "no such kind" }], fields: { cost_center: "7" } };
-  const file = rows("d.jsonl", row), location = `${file}:1`, gone = "was not written: there is no such item here";
+  const file = rows("d.jsonl", row), location = `${file}:1`, gone = "was not written: no item here stands for it, or more than one does";
   const receipt = await load(path, file, { upsert: false });
   assert.deepEqual([receipt.imported, receipt.skipped], [1, 0]);
   const leftOut = receipt.left_out as string[];
@@ -158,4 +167,71 @@ test("a repeated import of a markdown file from another project updates its item
   // Trackers are shared and published, so no item may name a folder of this machine.
   assert.ok(!JSON.stringify(items).includes(root), JSON.stringify(items));
   assert.match(String(items.find((item) => item.status === "closed")!.close_reason), /^Imported as closed from e\.md line \d+$/u);
+});
+
+test("an id in a file never means another item by chance", async () => {
+  const { path, client } = project("gg");
+  await client.create({ id: "gg-notes", title: "Own notes", type: "Task" });
+  // Behind the prefix, the id of the row is that of an item with another origin. Nothing is overwritten.
+  const chance = await load(path, rows("g1.jsonl", { id: "notes", title: "Other notes", created_at: "2026-12-01T09:00:00.000Z" }));
+  assert.deepEqual([chance.imported, chance.updated, chance.skipped], [0, 0, 1]);
+  assert.match((chance.dropped as Array<{ reason: string }>)[0]!.reason, /already exists/u);
+  assert.deepEqual(Object.keys(await told(client)), ["Own notes"]);
+  // An older version stored the item without the id that it came with. The time of creation shows that it is the same.
+  await client.create({ id: "gg-old-1", title: "Old", type: "Task" });
+  const row = { id: "old-1", title: "Old, renamed", created_at: "2026-12-01T09:00:00.000Z" };
+  await load(path, rows("g2.jsonl", { ...row, id: "gg-old-1" }));
+  assert.deepEqual(await load(path, rows("g3.jsonl", { ...row, title: "Old again" })), { imported: 0, updated: 1, skipped: 0 });
+  // Two spellings of one id would become one item, so they are refused before anything is written.
+  await assert.rejects(load(path, rows("g4.jsonl", { id: "1", title: "One" }, { id: "gg-1", title: "Also one" })), /resolve to the same item gg-1/u);
+  // After imports without --upsert, an id means several items. None of them is chosen.
+  const twice = rows("g5.md");
+  writeFileSync(twice, "- [ ] Twice <!-- zz-twice -->\n");
+  for (let i = 0; i < 2; i += 1) await load(path, twice, { format: "markdown", upsert: false });
+  await assert.rejects(load(path, twice, { format: "markdown" }), /matches multiple existing items: gg-\w+, gg-\w+/u);
+  const child = await load(path, rows("g6.jsonl", { title: "Child", parent: "zz-twice" }));
+  assert.match((child.left_out as string[])[0]!, /parent zz-twice was not written: no item here stands for it, or more than one does/u);
+  assert.deepEqual(Object.keys(await told(client)), ["Child", "Old again", "Own notes", "Twice"]);
+});
+
+test("an empty value clears, and sync keeps relations to items that are gone", async () => {
+  const { path, client } = project("hh");
+  const file = rows("h1.jsonl", { id: "hh-top", title: "Top" }, { id: "hh-one", title: "One", parent: "hh-top", blocked_by: "legal", body: "text", goal: "g", tags: ["a"], dependencies: [{ id: "hh-top", kind: "related" }] });
+  assert.deepEqual(await load(path, file), { imported: 2, updated: 0, skipped: 0 });
+  assert.equal((await told(client)).One!.blocked_by, "legal", "one word is a reason, no id");
+  await client.delete("hh-top", { force: true });
+  await save(path, "h1.jsonl");
+  /** Sync the file and return the receipt. */
+  const sync = async (options: Record<string, unknown> = {}): Promise<Record<string, unknown>> =>
+    (await harness.runCommand({ command: "todos sync", args: [file], options: { format: "jsonl", ...options }, pmRoot: path })).result as Record<string, unknown>;
+  assert.equal((await sync()).left_out, undefined);
+  const row = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+  assert.equal(row.parent, "hh-top");
+  rows("h1.jsonl", { ...row, body: "", goal: "", parent: "", blocked_by: "", tags: [], close_reason: "" });
+  assert.equal((await sync()).left_out, undefined);
+  const { One } = await told(client);
+  assert.deepEqual([One!.body, One!.goal, One!.parent, One!.blocked_by, One!.tags], ["", undefined, undefined, undefined, []]);
+});
+
+test("what cannot be read is told with its line, before and during an import", async () => {
+  const { path, client } = project("ii");
+  const file = join(root, "i.jsonl");
+  writeFileSync(file, `\n${JSON.stringify({ id: "ii-one", title: "One", parent: "ii-gone", body: ["no text"], comments: [{ author: "bob" }, { text: "kept" }, { text: "kept" }], notes: "words", dependencies: [{ id: "ii-one" }], fields: { x: 1 } })}\n`);
+  const told_ = (what: string, reason = "it has no value that pm-todos can read") => `${file}:2: ${what} was not written: ${reason}`;
+  const expected = [told_("field x", "this project does not declare it"), told_("body"), told_("dependencies"), told_("1 of 3 comments"), told_("notes"),
+    told_("parent ii-gone", "no item here stands for it, or more than one does")].sort();
+  const preview = await load(path, file, { dryRun: true });
+  assert.deepEqual((preview.left_out as string[]).sort(), expected);
+  assert.equal((await client.listAllComplete()).items.length, 0);
+  assert.deepEqual(((await load(path, file)).left_out as string[]).sort(), expected);
+  await load(path, file);
+  assert.deepEqual(((await told(client)).One!.comments as Array<{ text: string }>).map(({ text }) => text), ["kept", "kept"], "two equal comments stay two");
+});
+
+test("a field goes to the option of the project or to the package that registers it", () => {
+  const fields = resolveRuntimeFieldRegistry({ fields: [{ key: "cost_center", type: "number" }, { key: "used_by", type: "string", repeatable: true }] } as Parameters<typeof resolveRuntimeFieldRegistry>[0]);
+  const left: string[] = [];
+  const options = detailOptions({ fields: { cost_center: 7, used_by: ["a", "b"], todos_kv: { a: "b" }, other: 1 } }, { terminal: false, fields, leaveOut: (what) => left.push(what) });
+  assert.deepEqual(options, { costCenter: "7", usedBy: ["a", "b"], field: ['todos_kv={"a":"b"}'] });
+  assert.deepEqual(left, ["field other"]);
 });
