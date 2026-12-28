@@ -114,7 +114,9 @@ test("a change in the file reaches the item, and what only the item has stays", 
   await load(path, rows("c1.jsonl",
     { id: "cc-one", title: "One", status: "closed", close_reason: "first", completed_at: "2026-12-01T09:00:00.000Z", body: "old", comments: [{ text: "kept" }] },
     { id: "cc-two", title: "Two" }, { id: "cc-three", title: "Three", parent: "cc-two" },
-    { title: "Four", status: "closed", closed_at: "2026-11-01T09:00:00.000Z" }));
+    { title: "Four", status: "closed", closed_at: "2026-11-01T09:00:00.000Z" }, { title: "Five", status: "canceled", close_reason: "no", completed_at: "2026-11-01T09:00:00.000Z" }));
+  const { Five } = await told(client);
+  assert.deepEqual([Five!.status, Five!.close_reason, Five!.completed_at], ["canceled", "no", undefined], "a canceled item was not completed");
   assert.equal((await told(client)).Four!.completed_at, "2026-11-01T09:00:00.000Z", "a row that does not say when the work ended says at least when the item was closed");
   await client.update("cc-one", { comment: ["text=here"], estimatedMinutes: "5" });
   // Two and Three change places: each waits for the other.
@@ -270,7 +272,7 @@ test("what cannot be read is told with its line, before and during an import", a
 test("a field goes to the option of the project or to the package that registers it", () => {
   const fields = resolveRuntimeFieldRegistry({ fields: [{ key: "cost_center", type: "number" }, { key: "used_by", type: "string", repeatable: true }] } as Parameters<typeof resolveRuntimeFieldRegistry>[0]);
   const left: string[] = [];
-  const options = detailOptions({ fields: { cost_center: 7, used_by: ["a", "b"], todos_kv: { a: "b" }, other: 1 } }, { terminal: false, fields, leaveOut: (what) => left.push(what) });
+  const options = detailOptions({ fields: { cost_center: 7, used_by: ["a", "b"], todos_kv: { a: "b" }, other: 1 } }, { done: false, fields, leaveOut: (what) => left.push(what) });
   assert.deepEqual(options, { costCenter: "7", usedBy: ["a", "b"], field: ['todos_kv={"a":"b"}'] });
   assert.deepEqual(left, ["field other"]);
 });
