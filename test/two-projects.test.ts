@@ -111,12 +111,13 @@ test("JSON Lines carries a project with its hierarchy, blockers, texts, logs and
 
 test("a change in the file reaches the item, and what only the item has stays", async () => {
   const { path, client } = project("cc");
-  await load(path, rows("c1.jsonl",
+  const begin = await load(path, rows("c1.jsonl",
     { id: "cc-one", title: "One", status: "closed", close_reason: "first", completed_at: "2026-12-01T09:00:00.000Z", body: "old", comments: [{ text: "kept" }] },
     { id: "cc-two", title: "Two" }, { id: "cc-three", title: "Three", parent: "cc-two" },
     { title: "Four", status: "closed", closed_at: "2026-11-01T09:00:00.000Z" }, { title: "Five", status: "canceled", close_reason: "no", completed_at: "2026-11-01T09:00:00.000Z" }));
   const { Five } = await told(client);
   assert.deepEqual([Five!.status, Five!.close_reason, Five!.completed_at], ["canceled", "no", undefined], "a canceled item was not completed");
+  assert.match((begin.left_out as string[]).join(), /:5: completed_at was not written: the work of this item was not completed/u);
   assert.equal((await told(client)).Four!.completed_at, "2026-11-01T09:00:00.000Z", "a row that does not say when the work ended says at least when the item was closed");
   await client.update("cc-one", { comment: ["text=here"], estimatedMinutes: "5" });
   // Two and Three change places: each waits for the other.
@@ -226,6 +227,8 @@ test("top-level values and fields clear too, and a list that cannot be read clea
   assert.deepEqual([(await told(client)).One!.tags, (await told(client)).One!.cost_center], [["a"], "7"]);
   for (const tags of [42, true, "a,b", [""], ["b", ""]]) assert.equal(((await load(path, rows("j2b.jsonl", { id: "jj-one", title: "One", tags }))).left_out as string[]).length, 1, String(tags));
   assert.deepEqual((await told(client)).One!.tags, ["a"]);
+  await load(path, rows("j2b.jsonl", { id: "jj-one", title: "One", tags: [null] }), { tags: "a,moved" });
+  assert.deepEqual((await told(client)).One!.tags, ["a", "moved"], "tags of the command line are added");
   // A new item has no tags to protect, so it gets those that can be read.
   const fresh = await load(path, rows("j2c.jsonl", { title: "New", tags: ["b", null, ""] }));
   assert.match((fresh.left_out as string[]).join(), /:1: a part of tags was not written/u);

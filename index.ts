@@ -2579,7 +2579,7 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
     for (const todo of parsedFiles.flat()) {
       const location = `${todo.file}:${todo.lineNumber}`;
       const sig = todo.pmId ? undefined : todoSignatureKey(todo.text);
-      const matches = sig ? index.bySig.get(sig) : todo.pmId ? withId(todo, todo.pmId) : undefined;
+      const matches = todo.pmId ? withId(todo, todo.pmId) : index.bySig.get(sig!);
       if (matches && matches.length > 1) {
         conflicts.push(`${location} matches multiple existing items: ${matches.map((item) => item.pmId).join(", ")}`);
       }
@@ -2698,11 +2698,11 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
             if (terminal) update.closeReason = reason ?? buildImportCloseReason(status, todo.file, todo.lineNumber);
           } else if (terminal && reason && reason !== existing.details?.close_reason) update.closeReason = reason;
           if (priority !== undefined && priority !== "") update.priority = priority;
-          if (!carriesTags) {
+          if (!carriesTags || todo.oddTags) {
             // The tag "todo" of a tool's list marks items that it created, not those it finds.
             const added = tags.filter((tag) => !todo.tags.includes(tag) || opts.extraTags.includes(tag));
             if (added.length > 0) update.addTags = added;
-          } else if (!todo.oddTags && (tags.length > 0 || todo.withoutTags || (opts.format === "todotxt" && opts.todoTxtMapping === "fidelity"))) update.tags = tags.join(",");
+          } else if (tags.length > 0 || todo.withoutTags || (opts.format === "todotxt" && opts.todoTxtMapping === "fidelity")) update.tags = tags.join(",");
           if (todo.deadline) update.deadline = todo.deadline;
           if (opts.format === "jsonl") {
             if (todo.description !== undefined) update.description = todo.description;

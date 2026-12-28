@@ -162,6 +162,7 @@ export function detailOptions(details: ItemDetails, target: DetailTarget): Recor
   // A tracker that does not say when the work ended knows at least when the item was closed.
   const ended = details.completed_at ?? details.closed_at;
   if (done && ended && ended !== (existing.completed_at ?? existing.closed_at)) options.completedAt = ended;
+  if (!done && details.completed_at && details.completed_at !== existing.completed_at) leaveOut("completed_at", "the work of this item was not completed");
   for (const [key, option] of LOGS) {
     // Two equal entries of a row are two entries of the item. One that names its author or time is matched before one that fits several.
     const known = [...existing[key] ?? []], found = new Set<LogEntry>();
