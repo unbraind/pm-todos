@@ -134,7 +134,8 @@ growth. Each incoming line is matched to an existing pm item in this order:
 
 1. **Embedded id** — the `<!-- pm-id -->` comment the exporter emits. This makes
    the full **export → edit → import `--upsert`** loop land edits back on the
-   *same* items.
+   *same* items. In another project the items get ids of their own and remember
+   the one in the file, so a repeated import finds them there too.
 2. **Title signature** — a stable, case-/whitespace-insensitive match on the item
    title, for hand-written files that were never exported (no embedded id). The
    signature must match at most one existing item.
@@ -215,10 +216,33 @@ stable instead of re-numbering the full list.
 
 #### JSON Lines (`--format jsonl`)
 
-With `--format jsonl`, pm-todos reads and writes one compact JSON object per line, each
-carrying the full pm item payload (id, title, status, type, priority, tags, deadline, …). A
-`serialize → parse` cycle is lossless on every captured field, and the carried pm `id` is the
-`--upsert` match key, so importing the same file repeatedly never duplicates items.
+With `--format jsonl`, pm-todos reads and writes one compact JSON object per line. A row
+carries, under pm's own names:
+
+- `id`, `title`, `description`, `body`, `status`, `type`, `priority`, `tags`, `deadline`,
+  `assignee`, `sprint`, `release`, `estimated_minutes` and the other planning fields
+- evidence such as `acceptance_criteria`, `resolution`, `expected_result`, `close_reason` and
+  `completed_at`
+- relations: `parent`, `blocked_by` and `dependencies` (`[{"id":"pm-1","kind":"blocked_by"}]`)
+- `comments`, `notes` and `learnings` with their authors and times
+- `fields`: the fields that your project or another package adds to items
+
+Linked files, tests and documents, reminders, events, plan steps and `duplicate_of` stay in the
+tracker. They belong to its repository, and a linked test is a command to run.
+
+**Moving to another project.** An id in a row means that row, also when its item gets another id
+in the new project, and rows can name each other in any order. An item remembers the id that it
+came with. So `--upsert` finds it again when you import the file once more, and also when you
+bring the export of the new project back to the first one.
+
+What a project cannot take is reported and listed under `left_out` in the result, for example a
+parent that is in neither the file nor the tracker, or a field that the project does not declare
+(`pm schema add-field`). The item itself is imported. `sync` then leaves the file as it is and
+ends with an error, because writing it anew would delete what was left out.
+
+**What wins.** A value in the row replaces the one in the item, so export before you edit. A key
+that the row does not have changes nothing. Comments, notes, learnings and dependencies are only
+added, never removed.
 
 Rich fields (`description`, `assignee`, `sprint`, todo dates, source timestamps, and `kv`)
 also survive an installed-package import/store/export cycle. pm-todos uses namespaced SDK
@@ -294,8 +318,8 @@ The default `markdown` export (no `--group-by`, or `--group-by status`) is uncha
 and deadline→`due:`. The `todojson` exporter emits a pi coding-agent `TodoDetails` object
 with sequential numeric todo ids, `text`, `done`, and `nextId`. The `tasklist` exporter emits `- [ ]` / `- [x]` items grouped under
 `## <heading>` sections, each carrying a `<!-- pm-id -->` comment for round-trips. The `jsonl`
-exporter writes one compact JSON object per line carrying the full pm item payload (lossless
-round-trip). The `checkbox` exporter writes a flat `- [ ]` / `- [x]` list with no header or
+exporter writes one compact JSON object per line with texts, relations, logs and fields (see
+[JSON Lines](#json-lines---format-jsonl)). The `checkbox` exporter writes a flat `- [ ]` / `- [x]` list with no header or
 sections.
 
 `--metadata` is opt-in so the historical markdown output stays byte-stable. When

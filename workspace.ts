@@ -11,6 +11,7 @@ export const TODO_ITEM_FIELDS: Parameters<ExtensionApi["registerItemFields"]>[0]
   { name: "todos_source_created_at", type: "string", optional: true },
   { name: "todos_source_updated_at", type: "string", optional: true },
   { name: "todos_source_file", type: "string", optional: true },
+  { name: "todos_source_id", type: "string", optional: true },
 ];
 /** Host primitives required to keep direct reads and mutations in one workspace registry. */
 export type TodoWorkspaceSdk = Pick<typeof Core, "runWithActiveExtensions" | "getActiveExtensionRegistrations">;

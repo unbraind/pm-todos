@@ -4,7 +4,7 @@ import test from "node:test";
 
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import {
   priorityLetterToPm,
@@ -197,12 +197,16 @@ test("extractTodojsonSourceId reads persisted todo-id markers from descriptions"
 test("buildTodojsonImportDescription includes a stable todo-id marker when available", () => {
   assert.equal(
     buildTodojsonImportDescription("/tmp/todo-state.json", 3, 42),
-    "Imported from /tmp/todo-state.json line 3 (todo-id:42)",
+    "Imported from todo-state.json line 3 (todo-id:42)",
   );
   assert.equal(
     buildTodojsonImportDescription("/tmp/todo-state.json", 3),
-    "Imported from /tmp/todo-state.json line 3",
+    "Imported from todo-state.json line 3",
   );
+  // Below the current folder the path helps to find the file and names nothing private.
+  assert.equal(buildTodojsonImportDescription(resolve("docs", "todo.json"), 1), "Imported from docs/todo.json line 1");
+  assert.equal(buildTodojsonImportDescription("docs/todo.json", 1), "Imported from docs/todo.json line 1");
+  assert.equal(buildTodojsonImportDescription(undefined, 1), "Imported from stdin line 1");
 });
 
 test("serializePiTodoDetails preserves persisted todo ids and assigns new ids after max", () => {
