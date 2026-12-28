@@ -82,7 +82,7 @@ export function readRowDetails(row: Record<string, unknown>): ItemDetails | unde
     if (log.length > 0) details[key] = log;
   }
   if (isRecord(row.fields)) {
-    const fields = Object.entries(row.fields).filter(([, value]) => value !== null && value !== "");
+    const fields = Object.entries(row.fields).filter(([, value]) => value !== null);
     if (fields.length > 0) details.fields = Object.fromEntries(fields);
   }
   return Object.keys(details).length > 0 ? details as ItemDetails : undefined;
@@ -100,7 +100,9 @@ export function unreadDetails(row: Record<string, unknown>): string[] {
   const lists = ["dependencies", ...LOGS.map(([key]) => key)];
   return [...VALUE_KEYS, ...TEXT_KEYS, ...lists, "fields"].flatMap((key) => {
     const given = row[key], read = details[key];
-    if (given === undefined || given === null || given === "" || (typeof given === "object" && Object.keys(given).length === 0)) return [];
+    // Fields without a value say nothing, and neither does an empty list.
+    const says = isRecord(given) && key === "fields" ? Object.values(given).some((value) => value !== null) : given !== "" && !(Array.isArray(given) && given.length === 0);
+    if (given === undefined || given === null || !says) return [];
     if (read === undefined) return [key];
     const missing = lists.includes(key) ? (given as unknown[]).length - (read as unknown[]).length : 0;
     return missing > 0 ? [`${missing} of ${(given as unknown[]).length} ${key}`] : [];
@@ -116,7 +118,7 @@ export function unreadDetails(row: Record<string, unknown>): string[] {
  */
 export function readItemDetails(item: Record<string, unknown>): ItemDetails | undefined {
   const own = new Set<string>([...ITEM_METADATA_KEY_ORDER, "body", "kv"]);
-  const fields = Object.fromEntries(Object.entries(item).filter(([key]) => !own.has(key) && !key.startsWith("todos_")));
+  const fields = Object.fromEntries(Object.entries(item).filter(([key, value]) => value !== "" && !own.has(key) && !key.startsWith("todos_")));
   // What is empty in an item is no value. In a row it would clear one.
   return readRowDetails(Object.fromEntries(Object.entries({ ...item, fields, source_id: item.todos_source_id }).filter(([, value]) => value !== "")));
 }
@@ -157,29 +159,32 @@ export function detailOptions(details: ItemDetails, target: DetailTarget): Recor
     if (value === "" && key !== "body") cleared.push(key);
     else options[optionName(key)] = String(value);
   }
-  if (cleared.length > 0) options.unset = cleared;
   // A tracker that does not say when the work ended knows at least when the item was closed.
   const ended = details.completed_at ?? details.closed_at;
   if (terminal && ended && ended !== (existing.completed_at ?? existing.closed_at)) options.completedAt = ended;
   for (const [key, option] of LOGS) {
-    // Two equal entries of a row are two entries of the item.
-    const known = [...existing[key] ?? []];
-    const missing = (details[key] ?? []).filter((entry) => {
+    // Two equal entries of a row are two entries of the item. One that names its author or time is matched before one that fits several.
+    const known = [...existing[key] ?? []], found = new Set<LogEntry>();
+    for (const entry of [...details[key] ?? []].sort((left, right) => Object.keys(right).length - Object.keys(left).length)) {
       const at = known.findIndex((one) => one.text === entry.text
         && (entry.author ?? one.author) === one.author && (entry.created_at ?? one.created_at) === one.created_at);
-      if (at >= 0) known.splice(at, 1);
-      return at < 0;
-    });
+      if (at < 0) continue;
+      known.splice(at, 1);
+      found.add(entry);
+    }
+    const missing = (details[key] ?? []).filter((entry) => !found.has(entry));
     if (missing.length > 0) options[option] = missing.map((entry) => pairs({ ...entry }));
   }
   const registered = new Set(todoExtensionFieldNames({ getActiveExtensionRegistrations }));
   for (const [name, value] of Object.entries(details.fields ?? {})) {
-    if (JSON.stringify(value) === JSON.stringify(existing.fields?.[name])) continue;
+    if (JSON.stringify(value) === JSON.stringify(existing.fields?.[name] ?? "")) continue;
     const field = fields.definitions.find((definition) => definition.metadata_key === name);
-    if (field) options[optionName(field.cli_flag)] = Array.isArray(value) ? value.map(asText) : asText(value);
+    if (value === "") cleared.push(name);
+    else if (field) options[optionName(field.cli_flag)] = Array.isArray(value) ? value.map(asText) : asText(value);
     else if (registered.has(name)) options.field.push(`${name}=${asText(value)}`);
     else leaveOut(`field ${name}`, "this project does not declare it");
   }
+  if (cleared.length > 0) options.unset = cleared;
   return options;
 }
 
@@ -195,15 +200,19 @@ export interface RowRelations {
 /** One relation to write. */
 interface Link { what: string; options: Pick<PmUpdateActionOptions, "parent" | "blockedBy" | "dep" | "unset"> }
 
+/** What a name in the file stands for: first the item of a row with this id, then an item of the tracker. */
+export interface RelationNames { rows: ReadonlyMap<string, string>; find: (name: string) => string | undefined }
+
 /** The relations of a row that its item does not have yet. */
-function missingLinks({ details, existing = {} }: RowRelations, resolve: (name: string) => string | undefined, leaveOut: (what: string) => void): Link[] {
+function missingLinks({ details, existing = {} }: RowRelations, names: RelationNames, leaveOut: (what: string) => void): Link[] {
   const links: Link[] = [];
   /**
    * Add a relation unless the item has it. It can have one to an item that is
-   * gone, so the name itself is compared first. A name without an item is reported.
+   * gone, so the name itself is compared before the tracker is searched. A name
+   * without an item is reported.
    */
   const add = (what: string, name: string, has: (id: string) => boolean, options: (id: string) => Link["options"], otherwise?: string): void => {
-    const id = has(name) ? name : resolve(name) ?? otherwise;
+    const id = names.rows.get(name) ?? (has(name) ? name : names.find(name) ?? otherwise);
     if (id === undefined) leaveOut(what);
     else if (!has(id)) links.push({ what, options: options(id) });
   };
@@ -230,14 +239,14 @@ function missingLinks({ details, existing = {} }: RowRelations, resolve: (name: 
  *
  * @param client - The tracker that receives the relations; none only looks for what cannot be written.
  * @param rows - The items and their rows.
- * @param resolve - Finds the item that a name in the file stands for.
+ * @param names - Finds the item that a name in the file stands for.
  * @param leaveOut - Reports a relation that was not written.
  */
 export async function writeRelations(
   client: Pick<PmClient, "update"> | undefined, rows: readonly RowRelations[],
-  resolve: (name: string) => string | undefined, leaveOut: (row: RowRelations, what: string, reason: string) => void,
+  names: RelationNames, leaveOut: (row: RowRelations, what: string, reason: string) => void,
 ): Promise<void> {
-  let open = rows.map((row) => ({ row, links: missingLinks(row, resolve, (what) => leaveOut(row, what, "no item here stands for it, or more than one does")) }));
+  let open = rows.map((row) => ({ row, links: missingLinks(row, names, (what) => leaveOut(row, what, "no item here stands for it, or more than one does")) }));
   if (!client) return;
   /** Write some relations of an item in one update and return why pm refused it. */
   const refusal = async (item: string, links: readonly Link[]): Promise<string | undefined> => {

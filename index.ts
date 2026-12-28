@@ -2075,7 +2075,7 @@ function parseFileToNormalized(
       text: item.title,
       priority: item.priority,
       tags: item.tags ?? [],
-      ...(item.tags?.length === 0 ? { withoutTags: true } : {}),
+      ...(Array.isArray(rows[i]!.row.tags) && (rows[i]!.row.tags as unknown[]).length === 0 ? { withoutTags: true } : {}),
       deadline: item.deadline,
       indent: 0,
       lineNumber: rows[i]!.lineNumber,
@@ -2092,7 +2092,7 @@ function parseFileToNormalized(
       kv: item.kv,
       todoTxtSource: item.todos_todotxt,
       details: item.details,
-      unread: unreadDetails(rows[i]!.row),
+      unread: [...unreadDetails(rows[i]!.row), ...(((rows[i]!.row.tags ?? []) as unknown[]).length > (item.tags ?? []).length ? ["tags"] : [])],
     }));
   }
 
@@ -2516,7 +2516,8 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
   const related: RowRelations[] = [];
   /** Remember the item of a line for its relations and for those of other lines. */
   const follow = (todo: NormalizedTodo, location: string, existing: ExistingTodoItem | undefined, item: string): void => {
-    if (todo.pmId && !written.has(todo.pmId)) written.set(todo.pmId, item);
+    // A relation can name a row by its id in the file or by the one that it has here.
+    for (const name of [todo.pmId, item]) if (name && !written.has(name)) written.set(name, item);
     if (todo.details) related.push({ location, item, details: todo.details, existing: existing?.details });
   };
 
@@ -2701,6 +2702,12 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
             // Times that are the item's own need no copy, which would hide later ones from the next export.
             const times = todo.createdAt !== undefined && todo.createdAt === existing.createdAt ? { createdAt: undefined, updatedAt: undefined } : {};
             update.field = [...jsonlImportFields({ ...todo, ...times }), ...(details?.field ?? [])];
+            const cleared = (["assignee", "deadline", "sprint"] as const).filter((key) => todo[key]?.trim() === "");
+            if (cleared.length > 0) update.unset = [...(update.unset ?? []), ...cleared];
+            // An older version stored the item without the id that it came with. Later files can name only that one.
+            if (todo.pmId && todo.pmId !== existing.pmId && !existing.details?.source_id && normalizeItemId(todo.pmId, opts.idPrefix) === existing.pmId) {
+              update.field.push(`todos_source_id=${todo.pmId}`);
+            }
           }
           if (opts.format === "todotxt") {
             if (opts.todoTxtMapping === "fidelity") {
@@ -2786,10 +2793,12 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
   if (related.some(({ details: { parent, blocked_by, dependencies } }) => parent !== undefined || blocked_by !== undefined || dependencies)) {
     // A name that is no row of the files means an item of this tracker.
     const known = opts.upsert ? index : buildExistingTodoIndex(await readCompletePmItems(opts.client, "the relations of the rows"));
-    await writeRelations(opts.dryRun ? undefined : opts.client, related, (name) => {
-      const items = written.has(name) ? [] : findTodoItems(known, opts.idPrefix, { id: name });
-      return written.get(name) ?? (items.length === 1 ? items[0]!.pmId : undefined);
-    },
+    /** The one item of the tracker that a name stands for. */
+    const find = (name: string): string | undefined => {
+      const items = findTodoItems(known, opts.idPrefix, { id: name });
+      return items.length === 1 ? items[0]!.pmId : undefined;
+    };
+    await writeRelations(opts.dryRun ? undefined : opts.client, related, { rows: written, find },
       ({ location }, what, why) => leaveOut(location, what, why));
   }
 

@@ -238,7 +238,8 @@ bring the export of the new project back to the first one.
 What a project cannot take is reported and listed under `left_out` in the result, for example a
 parent that is in neither the file nor the tracker, a field that the project does not declare
 (`pm schema add-field`), or a comment without a text. The item itself is imported, and
-`--dry-run` lists the same beforehand. `sync` then leaves the file as it is and ends with an
+`--dry-run` lists the same beforehand, except for relations that pm refuses, for example two items
+that are each other's parent. `sync` then leaves the file as it is and ends with an
 error, because writing it anew would delete what was left out.
 
 **What wins.** A value in the row replaces the one in the item, so export before you edit. An

@@ -182,6 +182,8 @@ test("an id in a file never means another item by chance", async () => {
   const row = { id: "old-1", title: "Old, renamed", created_at: "2026-12-01T09:00:00.000Z" };
   await load(path, rows("g2.jsonl", { ...row, id: "gg-old-1" }));
   assert.deepEqual(await load(path, rows("g3.jsonl", { ...row, title: "Old again" })), { imported: 0, updated: 1, skipped: 0 });
+  // From now on the item knows that id, so a later file can name it as a parent.
+  assert.deepEqual(await load(path, rows("g3b.jsonl", { title: "Below", parent: "old-1" })), { imported: 1, updated: 0, skipped: 0 });
   // Two spellings of one id would become one item, so they are refused before anything is written.
   await assert.rejects(load(path, rows("g4.jsonl", { id: "1", title: "One" }, { id: "gg-1", title: "Also one" })), /resolve to the same item gg-1/u);
   // After imports without --upsert, an id means several items. None of them is chosen.
@@ -191,7 +193,7 @@ test("an id in a file never means another item by chance", async () => {
   await assert.rejects(load(path, twice, { format: "markdown" }), /matches multiple existing items: gg-\w+, gg-\w+/u);
   const child = await load(path, rows("g6.jsonl", { title: "Child", parent: "zz-twice" }));
   assert.match((child.left_out as string[])[0]!, /parent zz-twice was not written: no item here stands for it, or more than one does/u);
-  assert.deepEqual(Object.keys(await told(client)), ["Child", "Old again", "Own notes", "Twice"]);
+  assert.deepEqual(Object.keys(await told(client)), ["Below", "Child", "Old again", "Own notes", "Twice"]);
 });
 
 test("an empty value clears, and sync keeps relations to items that are gone", async () => {
@@ -211,6 +213,33 @@ test("an empty value clears, and sync keeps relations to items that are gone", a
   assert.equal((await sync()).left_out, undefined);
   const { One } = await told(client);
   assert.deepEqual([One!.body, One!.goal, One!.parent, One!.blocked_by, One!.tags], ["", undefined, undefined, undefined, []]);
+});
+
+test("top-level values and fields clear too, and a list that cannot be read clears nothing", async () => {
+  const { path, client } = project("jj", "cost_center");
+  const row = { id: "jj-one", title: "One", assignee: "bob", deadline: "2027-01-01", sprint: "S1", tags: ["a"], fields: { cost_center: "7" } };
+  await load(path, rows("j1.jsonl", row));
+  const odd = await load(path, rows("j2.jsonl", { id: "jj-one", title: "One", tags: [null], fields: { cost_center: null } }));
+  assert.deepEqual((odd.left_out as string[]).map((line) => line.replace(/^.*?:1: /u, "")), ["tags was not written: it has no value that pm-todos can read"]);
+  assert.deepEqual([(await told(client)).One!.tags, (await told(client)).One!.cost_center], [["a"], "7"]);
+  assert.deepEqual(await load(path, rows("j3.jsonl", { ...row, assignee: "", deadline: "", sprint: "", tags: [], fields: { cost_center: "" } })), { imported: 0, updated: 1, skipped: 0 });
+  const { One } = await told(client);
+  assert.deepEqual([One!.assignee, One!.deadline, One!.sprint, One!.tags, One!.cost_center], [undefined, undefined, undefined, [], undefined]);
+});
+
+test("a name means a row of the file first, also by the id that the row gets here", async () => {
+  const { path, client } = project("kk");
+  await client.create({ id: "kk-one", title: "One", type: "Task", blockedBy: "legal" });
+  assert.deepEqual(await load(path, rows("k1.jsonl", { id: "legal", title: "Legal" }, { id: "kk-one", title: "One", blocked_by: "legal" }, { title: "Two", parent: "kk-legal" })), { imported: 2, updated: 1, skipped: 0 });
+  const items = await told(client);
+  assert.deepEqual([items.One!.blocked_by, items.Two!.parent], ["Legal", "Legal"]);
+});
+
+test("a comment without an author does not take the one that another entry names", async () => {
+  const { path, client } = project("ll");
+  await load(path, rows("l1.jsonl", { id: "ll-one", title: "One", comments: [{ text: "kept", author: "bob" }, { text: "kept", author: "alice" }] }));
+  await load(path, rows("l2.jsonl", { id: "ll-one", title: "One", comments: [{ text: "kept" }, { text: "kept", author: "bob" }] }));
+  assert.equal(((await told(client)).One!.comments as unknown[]).length, 2);
 });
 
 test("what cannot be read is told with its line, before and during an import", async () => {
