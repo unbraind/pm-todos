@@ -1,0 +1,25 @@
+id: pm-todos-own-item-types
+title: Reading an exported list back adds the item type to the title
+description: "todos export writes the type of an item after its title, for example [Spike]. todos import takes that off again only for the built-in types of pm. For a type that the project registered itself (pm schema add-type Spike) the text stays in the title, and every further round adds it once more: 'Look at the cache [Spike] [Spike]'."
+type: Issue
+status: closed
+priority: 1
+tags: []
+created_at: "2026-12-29T15:11:06.317Z"
+updated_at: "2026-12-29T15:11:14.327Z"
+closed_at: "2026-12-29T15:11:12.963Z"
+completed_at: "2026-12-29T15:11:12.963Z"
+author: claude-orchestrator
+estimated_minutes: 45
+acceptance_criteria: An export that is read back with --upsert leaves title and type of every item as they are
+repro_steps: pm schema add-type Spike --folder spikes; pm create --title 'Look at the cache' --type Spike; pm todos export; pm todos import --upsert
+resolution: The import takes the item types of the project and of its active packages. The last bracket of a line counts as a type only when the project has a type of that name.
+expected_result: The title is still 'Look at the cache'
+actual_result: A test goes there and back twice and ticks a line; titles that end in another bracket stay. The other import tests pass.
+files[2]{path,scope}:
+  index.ts,project
+  test/own-types.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  npm run build && node --test test/own-types.test.ts,project,claude-orchestrator,"2026-12-29T15:11:11.583Z",local_mutation,fix/own-item-types
+close_reason: "Reading an exported list back adds the item type to the title: repaired"
+body: ""
