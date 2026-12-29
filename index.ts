@@ -1941,7 +1941,7 @@ interface TodoRuntime {
   client: PmClient;
   registry: RuntimeStatusRegistry;
   /** The item types of the project and of the packages that are active. */
-  types: readonly string[];
+  itemTypes: ReturnType<typeof resolveItemTypeRegistry>;
   /** The start of every id in this tracker, and the fields that its project declares. */
   idPrefix: string;
   fields: RuntimeFieldRegistry;
@@ -1953,7 +1953,7 @@ async function todoRuntime(ctx: CommandHandlerContext | ImportExportContext): Pr
   return {
     client: ctx.sdk?.client ?? new PmClient({ pmRoot: ctx.pm_root, cwd: process.cwd(), author: readStringOption(ctx.options, "author") ?? process.env.PM_AUTHOR }),
     registry: resolveRuntimeStatusRegistry(settings.schema),
-    types: resolveItemTypeRegistry(settings, getActiveExtensionRegistrations()).types,
+    itemTypes: resolveItemTypeRegistry(settings, getActiveExtensionRegistrations()),
     idPrefix: settings.id_prefix,
     fields: resolveRuntimeFieldRegistry(settings.schema),
   };
@@ -2238,6 +2238,7 @@ export interface DroppedTodoLine {
 export interface ExistingTodoItem {
   pmId: string;
   status?: string;
+  type?: string;
   /** The matched item's stored title — used to disambiguate a trailing type
    * bracket that is actually title content (`Complete [Task]`) from a real
    * round-trip type tag. */
@@ -2294,6 +2295,7 @@ export function buildExistingTodoIndex(items: PmItem[]): {
     const entry: ExistingTodoItem = {
       pmId: item.id,
       status: item.status,
+      type: item.type,
       title: item.title,
       description: item.description,
       details: item.details,
@@ -2536,15 +2538,23 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
     if (todo.details) related.push({ location, item, details: todo.details, existing: existing?.details });
   };
 
-  /** The items that a line with an id can mean. */
-  const withId = (todo: NormalizedTodo, id: string): ExistingTodoItem[] =>
-    findTodoItems(index, opts.idPrefix, { id, sourceId: todo.details?.source_id, createdAt: todo.createdAt });
-  /** Resolve embedded ids exactly; idless rows use the validated title match. */
-  const resolveExisting = (todo: NormalizedTodo): ExistingTodoItem | undefined => {
-    if (!opts.upsert) return undefined;
-    if (todo.pmId) return withId(todo, todo.pmId)[0];
-    const sig = todoSignatureKey(todo.text);
-    return sig ? index.bySig.get(sig)?.[0] : undefined;
+  /** Find the upsert candidates by id or title. */
+  const resolveExisting = (todo: NormalizedTodo): ExistingTodoItem[] => {
+    if (!opts.upsert) return [];
+    return todo.pmId
+      ? findTodoItems(index, opts.idPrefix, { id: todo.pmId, sourceId: todo.details?.source_id, createdAt: todo.createdAt })
+      : index.bySig.get(todoSignatureKey(todo.text) ?? "") ?? [];
+  };
+  /** Resolve the fields for selection, preview and write. */
+  const resolveTitleType = (todo: NormalizedTodo, existing?: ExistingTodoItem) => {
+    // JSON Lines names the type separately from the title.
+    const storedTitle = opts.format === "jsonl" ? undefined : existing?.title;
+    const { title, type: updateType } = resolveUpsertTitleType(todo.text, todo.itemType, storedTitle);
+    const requestedType = existing ? updateType || undefined : updateType ?? opts.itemType;
+    const alias = requestedType?.trim().toLowerCase();
+    const aliases = opts.itemTypes.alias_to_type;
+    const type = alias !== undefined && Object.hasOwn(aliases, alias) ? aliases[alias]! : requestedType ?? existing?.type;
+    return { title, type, updateType };
   };
 
   // Read and filter every source before mutating any item.
@@ -2552,22 +2562,26 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
   for (const file of opts.files) {
     const md = readTodoFile(file, "Failed to read file");
 
-    let todos = markOwnHeadings(md, parseFileToNormalized(md, file, opts.format, opts.todoTxtMapping, opts.registry, opts.types));
+    let todos = markOwnHeadings(md, parseFileToNormalized(md, file, opts.format, opts.todoTxtMapping, opts.registry, opts.itemTypes.types));
     if (opts.section && opts.format === "markdown") {
       const want = opts.section.trim().toLowerCase();
       todos = todos.filter((t) => (t.section ?? "").toLowerCase() === want);
     }
     // Apply --filter status/type predicates (after parsing, before creating).
-    // Status is the one that the item will have; type is the per-item type (round-trip tag)
-    // or the import-wide --type default — the same values that get written.
     if (opts.statusFilter || opts.typeFilter) {
       todos = todos.filter((t) => {
-        if (opts.typeFilter && (t.itemType ?? opts.itemType) !== opts.typeFilter) return false;
+        const matches = resolveExisting(t);
+        const existing = matches[0];
+        if (opts.typeFilter) {
+          // Keep ambiguous rows for refusal if any candidate would pass the type filter.
+          const candidates = existing ? matches : [undefined];
+          if (!candidates.some((candidate) => resolveTitleType(t, candidate).type === opts.typeFilter)) return false;
+        }
         // Without a status in the line or the call, it is that of the item. A title that fits several items has none, and
         // the check below refuses such a line.
         const named = Boolean(t.status?.trim()) || Boolean(opts.openAs && !t.checked);
-        if (!named && !t.pmId && (index.bySig.get(todoSignatureKey(t.text) ?? "")?.length ?? 0) > 1) return true;
-        return !opts.statusFilter || reconciledStatus(t, resolveExisting(t), opts) === opts.statusFilter;
+        if (!named && !t.pmId && matches.length > 1) return true;
+        return !opts.statusFilter || reconciledStatus(t, existing, opts) === opts.statusFilter;
       });
     }
 
@@ -2585,8 +2599,8 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
     for (const todo of parsedFiles.flat()) {
       const location = `${todo.file}:${todo.lineNumber}`;
       const sig = todo.pmId ? undefined : todoSignatureKey(todo.text);
-      const matches = todo.pmId ? withId(todo, todo.pmId) : index.bySig.get(sig!);
-      if (matches && matches.length > 1) {
+      const matches = resolveExisting(todo);
+      if (matches.length > 1) {
         conflicts.push(`${location} matches multiple existing items: ${matches.map((item) => item.pmId).join(", ")}`);
       }
       if (sig) {
@@ -2598,7 +2612,7 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
         }
       }
       // A new item of a JSON Lines row gets its id behind the prefix of this tracker, so two spellings can mean one item.
-      const target = matches?.[0]?.pmId ?? (todo.pmId && opts.format === "jsonl" ? normalizeItemId(todo.pmId, opts.idPrefix) : todo.pmId);
+      const target = matches[0]?.pmId ?? (todo.pmId && opts.format === "jsonl" ? normalizeItemId(todo.pmId, opts.idPrefix) : todo.pmId);
       if (target === undefined) continue;
       const claimant = incomingByTarget.get(target);
       if (claimant) {
@@ -2639,12 +2653,8 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
             ? String(todo.priority)
             : undefined;
 
-      // Prefer the per-item type recovered from the round-trip ` [Type]` tag;
-      // fall back to the import-wide `--type` (default "Task") for lines that
-      // carry no provenance tag (hand-written todos).
-      const itemType = todo.itemType ?? opts.itemType;
-
-      const existing = resolveExisting(todo);
+      const existing = resolveExisting(todo)[0];
+      const { title, type, updateType } = resolveTitleType(todo, existing);
       const status = reconciledStatus(todo, existing, opts);
 
       const terminal = isTerminalStatus(status, opts.registry);
@@ -2663,7 +2673,8 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
           existingId: existing?.pmId,
           todoId: todo.todoId,
           checked: todo.checked,
-          title: todo.text,
+          title,
+          type,
           status,
           priority,
           tags,
@@ -2674,7 +2685,8 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
           line: todo.lineNumber,
         });
         console.error(
-          `  [dry-run] ${action}${existing ? ` ${existing.pmId}` : ""} ${todo.checked ? "[x]" : "[ ]"} ${"  ".repeat(Math.floor(todo.indent / 2))}${todo.text}` +
+          `  [dry-run] ${action}${existing ? ` ${existing.pmId}` : ""} ${todo.checked ? "[x]" : "[ ]"} ${"  ".repeat(Math.floor(todo.indent / 2))}${title}` +
+            (type ? ` (type: ${type})` : "") +
             (tags.length ? ` (tags: ${tags.join(",")})` : "") +
             (priority !== undefined ? ` (p${priority})` : "") +
             (todo.deadline ? ` (due: ${todo.deadline})` : ""),
@@ -2688,17 +2700,9 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
       let itemId: string | undefined;
       try {
         if (existing) {
-          // UPSERT: update the matched item in place rather than duplicating.
-          // Disambiguate a trailing bracket that is actually TITLE CONTENT from
-          // a real round-trip type tag, using the matched item's stored title.
-          const { title: updTitle, type: updType } = resolveUpsertTitleType(
-            todo.text,
-            todo.itemType,
-            existing.title,
-          );
-          const update: PmUpdateActionOptions = { title: updTitle };
+          const update: PmUpdateActionOptions = { title };
           // Tagless rows preserve the matched type and unchanged terminal state.
-          if (updType) update.type = updType;
+          if (updateType) update.type = type;
           if (status !== existing.status) {
             update.status = status;
             if (terminal) update.closeReason = reason ?? buildImportCloseReason(status, todo.file, todo.lineNumber);
@@ -2751,7 +2755,7 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
           await opts.client.update(existing.pmId, update);
           itemId = existing.pmId;
           existing.status = status;
-          existing.title = updTitle;
+          existing.title = title;
           if (todojsonDescription) existing.description = todojsonDescription;
           updated++;
         } else {
@@ -2764,8 +2768,8 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
           const create: PmCreateActionOptions = {
             unset: ["parent", "blocked_by", ...(["goal", "objective", "release"] as const).filter((key) => details?.[key] === undefined),
               ...(opts.format === "jsonl" && todo.sprint ? [] : ["sprint"])], dep: [],
-            title: todo.text,
-            type: itemType,
+            title,
+            type,
             status,
             description: opts.format === "jsonl" ? (todo.description ?? "") : importDescription,
           };
