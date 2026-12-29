@@ -117,6 +117,36 @@ test("a status filter looks at the status of the item, not at the check mark", a
   assert.deepEqual(await state(), { ...STATE, "pm-running": ["in_progress", "app,notify,now"] });
 });
 
+test("a lowercase type filter imports and reexports the canonical type", async () => {
+  const { file, run } = await workspace();
+  writeFileSync(file, "- [ ] First issue\n");
+  assert.equal(run(["import", file, "--type", "issue", "--filter", "type=issue"]).imported, 1);
+  writeFileSync(file, "- [ ] Second issue\n");
+  const result = run(["sync", file, "--type", "issue", "--filter", "type=issue"]);
+  assert.deepEqual([result.imported, result.reexported], [1, 2]);
+  assert.match(readFileSync(file, "utf8"), /Second issue \[Issue\]/);
+});
+
+test("combined filters refuse an ambiguous source id when a later match qualifies", async () => {
+  const { client, file, run, state } = await workspace();
+  const source = "<!-- external-duplicate -->";
+  writeFileSync(file, `- [ ] First copy ${source}\n`);
+  assert.equal(run(["import", file, "--type", "Issue", "--priority", "0"]).imported, 1);
+  writeFileSync(file, `- [ ] Second copy ${source}\n`);
+  assert.equal(run(["import", file, "--type", "Feature", "--priority", "4"]).imported, 1);
+  const items = (await client.listAllComplete()).items;
+  const feature = items.find((item) => item.title === "Second copy");
+  assert.ok(feature);
+  await client.update(feature.id, { status: "blocked", blockedReason: "Waits" });
+  const text = `- [ ] Edited copy ${source}\n`, before = await state();
+  writeFileSync(file, text);
+  for (const flags of [["--dry-run"], []]) {
+    assert.throws(() => run(["sync", file, "--filter", "status=blocked,type=Feature", ...flags]), /Ambiguous TODO rows/);
+    assert.equal(readFileSync(file, "utf8"), text);
+    assert.deepEqual(await state(), before);
+  }
+});
+
 test("JSON Lines without tags or a status keep those of the item", async () => {
   const { file, run, state } = await workspace();
   writeFileSync(file, ["running", "closed"].map((name) => JSON.stringify({ id: `pm-${name}`, title: `Item ${name}`, type: "Task" })).join("\n"));
