@@ -1959,6 +1959,12 @@ async function todoRuntime(ctx: CommandHandlerContext | ImportExportContext): Pr
   };
 }
 
+/** Resolve a registered type alias to the stored name. */
+function canonicalTodoType(type: string | undefined, { alias_to_type: aliases }: TodoRuntime["itemTypes"]): string | undefined {
+  const alias = type?.trim().toLowerCase();
+  return alias !== undefined && Object.hasOwn(aliases, alias) ? aliases[alias] : type;
+}
+
 /** Read the options that describe the items imported by both import and sync. */
 function readImportItemOptions(options: Record<string, unknown>) {
   return {
@@ -2551,14 +2557,13 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
     const storedTitle = opts.format === "jsonl" ? undefined : existing?.title;
     const { title, type: updateType } = resolveUpsertTitleType(todo.text, todo.itemType, storedTitle);
     const requestedType = existing ? updateType || undefined : updateType ?? opts.itemType;
-    const alias = requestedType?.trim().toLowerCase();
-    const aliases = opts.itemTypes.alias_to_type;
-    const type = alias !== undefined && Object.hasOwn(aliases, alias) ? aliases[alias]! : requestedType ?? existing?.type;
+    const type = canonicalTodoType(requestedType, opts.itemTypes) ?? existing?.type;
     return { title, type, updateType };
   };
 
   // Read and filter every source before mutating any item.
   const parsedFiles: NormalizedTodo[][] = [];
+  const typeFilter = canonicalTodoType(opts.typeFilter, opts.itemTypes);
   for (const file of opts.files) {
     const md = readTodoFile(file, "Failed to read file");
 
@@ -2568,20 +2573,16 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
       todos = todos.filter((t) => (t.section ?? "").toLowerCase() === want);
     }
     // Apply --filter status/type predicates (after parsing, before creating).
-    if (opts.statusFilter || opts.typeFilter) {
+    if (opts.statusFilter || typeFilter) {
       todos = todos.filter((t) => {
         const matches = resolveExisting(t);
-        const existing = matches[0];
-        if (opts.typeFilter) {
-          // Keep ambiguous rows for refusal if any candidate would pass the type filter.
-          const candidates = existing ? matches : [undefined];
-          if (!candidates.some((candidate) => resolveTitleType(t, candidate).type === opts.typeFilter)) return false;
-        }
-        // Without a status in the line or the call, it is that of the item. A title that fits several items has none, and
-        // the check below refuses such a line.
+        const candidates = matches.length > 0 ? matches : [undefined];
+        // An ambiguous title without a named status must reach the conflict check.
         const named = Boolean(t.status?.trim()) || Boolean(opts.openAs && !t.checked);
-        if (!named && !t.pmId && matches.length > 1) return true;
-        return !opts.statusFilter || reconciledStatus(t, existing, opts) === opts.statusFilter;
+        const ambiguousTitle = !named && !t.pmId && matches.length > 1;
+        return candidates.some((existing) =>
+          (!typeFilter || canonicalTodoType(resolveTitleType(t, existing).type, opts.itemTypes) === typeFilter) &&
+          (!opts.statusFilter || ambiguousTitle || reconciledStatus(t, existing, opts) === opts.statusFilter));
       });
     }
 
@@ -2885,7 +2886,8 @@ export function applyExportOrder(
 async function fetchPmItems(opts: TodoExportOptions): Promise<PmItem[]> {
   let items = await readCompletePmItems(opts.client, "the TODO export");
   if (opts.statusFilter) items = items.filter((i) => i.status === opts.statusFilter);
-  if (opts.typeFilter) items = items.filter((i) => i.type === opts.typeFilter);
+  const typeFilter = canonicalTodoType(opts.typeFilter, opts.itemTypes);
+  if (typeFilter) items = items.filter((i) => canonicalTodoType(i.type, opts.itemTypes) === typeFilter);
   return applyExportOrder(items, opts.sort, opts.reverse);
 }
 
