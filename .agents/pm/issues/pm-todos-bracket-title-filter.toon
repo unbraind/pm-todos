@@ -2,13 +2,18 @@ id: pm-todos-bracket-title-filter
 title: A title that ends like a type is misread on a line without a type
 description: "Closed lines and grouped or checkbox exports carry the id of an item, but no type. When the title of such an item ends in a type name in brackets, for example 'Support [Task]', the import reads it as the type first. The update then finds the stored title and keeps it, but --filter type=... and --dry-run use what was read before that."
 type: Issue
-status: open
+status: closed
 priority: 3
 tags: []
 created_at: "2026-12-29T15:15:32.724Z"
-updated_at: "2026-12-29T20:26:32.927Z"
+updated_at: "2026-12-29T20:57:03.226Z"
+closed_at: "2026-12-29T20:57:00.647Z"
+completed_at: "2026-12-29T20:57:00.647Z"
 author: claude-orchestrator
 acceptance_criteria: Filters and the preview use the title and type that the update would write
+resolution: "Filter, preview and write resolve title and type with one function (06aaedf, e178e6f)"
+expected_result: Filters and the preview use the title and type that the update would write
+actual_result: "13 targeted tests pass, 11 fail with the old source; a Feature named Support [Task] is found by type=Feature and not by type=Task"
 comments[5]{created_at,author,text}:
   "2026-12-29T20:01:06.042Z",codex-agent,Reproduce selection and preview from exported files in a non-git scratch tracker. Use the existing update-field resolver before filtering and previewing.
   "2026-12-29T20:10:10.410Z",codex-agent,"The import filter, preview and write share the title and type resolver. An untyped update retains its stored type, while JSON Lines supplies title and type separately. The non-git scratch tracker covers eight export layouts, real and unknown brackets, missing ids, and explicit types that differ from the stored type. With only the implementation reverted, the linked test had 2 passes and 8 expected failures. Restored code passed 10 of 10 via pm test --run --progress. Typecheck, build, test build, lint, docstrings and duplication passed."
@@ -24,4 +29,5 @@ tests[2]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   timeout 100s node --test --test-concurrency=2 --test-name-pattern='a lowercase type filter|combined filters refuse' test/sync-keeps-state.test.ts,project,codex-agent,"2026-12-29T20:24:42.320Z",local_mutation,fix/title-that-ends-like-a-type
 docs[1]{path,scope,note}:
   README.md,project,Import options and export formats
+close_reason: Verified with a counter-proof and a real import
 body: ""
