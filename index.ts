@@ -698,7 +698,7 @@ export function extractMarkdownDue(text: string): { text: string; deadline?: str
  * Strip a trailing `regex` match from `text` (the regex MUST anchor to `$` and
  * capture the payload in group 1) and return the cleaned text plus the trimmed
  * capture. When the regex does not match, `value` is undefined and `text` is
- * returned unchanged. Shared by `extractPmIdComment` and `extractTypeTag`.
+ * returned unchanged.
  */
 function extractTrailing(text: string, regex: RegExp): { text: string; value?: string } {
   const m = regex.exec(text);
@@ -755,7 +755,7 @@ const PM_ITEM_TYPES = [
 // No leading `\s*`: the caller trims before `extractTrailing` runs this pattern
 // (`extractTrailing` itself trims only after the match), and a leading `\s*`
 // causes polynomial backtracking on long whitespace runs.
-const LAST_BRACKET_RE = /\[([^[\]]+)\]\s*$/;
+const LAST_BRACKET_RE = /\s\[([^[\]]+)\]\s*$/;
 
 /**
  * Strip the exporter's trailing ` [Type]` annotation from a TODO's text and
@@ -770,8 +770,9 @@ const LAST_BRACKET_RE = /\[([^[\]]+)\]\s*$/;
  * left intact regardless of the item's open/closed checkbox state.
  */
 export function extractTypeTag(text: string, types: readonly string[] = PM_ITEM_TYPES): { text: string; type?: string } {
-  const { text: cleaned, value } = extractTrailing(text, LAST_BRACKET_RE);
-  return value !== undefined && types.includes(value) ? { text: cleaned, type: value } : { text, type: undefined };
+  // The exporter writes a space before the bracket and none inside of it, so anything else belongs to the title.
+  const match = LAST_BRACKET_RE.exec(text);
+  return match && types.includes(match[1]!) ? { text: text.slice(0, match.index).trim(), type: match[1] } : { text, type: undefined };
 }
 
 /**

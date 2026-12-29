@@ -38,4 +38,5 @@ test("only a type of the project counts as one", () => {
   assert.deepEqual(extractTypeTag("Look at the cache [Spike]", ["Task", "Spike"]), { text: "Look at the cache", type: "Spike" });
   assert.deepEqual(extractTypeTag("Look at the cache [Spike]"), { text: "Look at the cache [Spike]", type: undefined });
   assert.deepEqual(extractTypeTag("Pay [a [Task]", ["Task"]), { text: "Pay [a", type: "Task" });
+  for (const title of ["Support [ Task ]", "Support [Task ]", "Support[Task]"]) assert.deepEqual(extractTypeTag(title), { text: title, type: undefined }, "the exporter writes no such text");
 });
