@@ -12,7 +12,7 @@ import type {
 } from "@unbrained/pm-cli/sdk/authoring";
 import {
   certifyCompleteListResult, EXIT_CODE, inspectCompleteListResult, PmClient,
-  normalizeItemId, readSettings, resolveRuntimeFieldRegistry, resolveRuntimeStatusRegistry, SETTINGS_DEFAULTS, statusIsTerminal,
+  getActiveExtensionRegistrations, normalizeItemId, readSettings, resolveItemTypeRegistry, resolveRuntimeFieldRegistry, resolveRuntimeStatusRegistry, SETTINGS_DEFAULTS, statusIsTerminal,
   type RuntimeFieldRegistry, type RuntimeStatusRegistry, type PmCreateActionOptions, type PmUpdateActionOptions,
 } from "@unbrained/pm-cli/sdk";
 import { readFileSync, writeFileSync, readdirSync, statSync, existsSync, openSync, closeSync, unlinkSync } from "node:fs";
@@ -735,7 +735,8 @@ export function extractPmIdComment(text: string): { text: string; id?: string } 
   return { text: cleaned, id: value };
 }
 
-// pm's built-in item types (`pm schema list`). The exporter normalizes aliases
+// pm's built-in item types, for callers without a project; the commands take the
+// types of their project, which can have more. The exporter normalizes aliases
 // before emitting (e.g. `bug` → `Issue`), and pm rejects unregistered types at
 // create time, so a trailing tag is only a real type tag when it is EXACTLY one
 // of these. Matching the closed set — rather than a generic Title-Case shape —
@@ -747,20 +748,20 @@ const PM_ITEM_TYPES = [
   "Meeting", "Milestone", "Plan", "Reminder", "Task",
 ] as const;
 
-// The exporter appends each open item's type as a trailing ` [Type]` annotation
+// The last bracket of a text. The exporter appends each open item's type as a trailing ` [Type]` annotation
 // (see `renderDefaultMarkdown`: `- [ ] ${title} [${type}] <!-- ${id} -->`). Only
 // the LAST such group is consumed, so an item titled `Deploy to [Staging]` keeps
 // that bracket and sheds only the real type tag the exporter appended after it.
 // No leading `\s*`: the caller trims before `extractTrailing` runs this pattern
 // (`extractTrailing` itself trims only after the match), and a leading `\s*`
 // causes polynomial backtracking on long whitespace runs.
-const TYPE_TAG_RE = new RegExp(`\\[(${PM_ITEM_TYPES.join("|")})\\]\\s*$`);
+const LAST_BRACKET_RE = /\[([^[\]]+)\]\s*$/;
 
 /**
  * Strip the exporter's trailing ` [Type]` annotation from a TODO's text and
  * return the cleaned text plus the captured type. The tag must be EXACTLY one
- * of pm's built-in types (`PM_ITEM_TYPES`); otherwise `type` is undefined and
- * `text` is returned unchanged.
+ * of `types`, the built-in ones of pm by default; otherwise `type` is undefined
+ * and `text` is returned unchanged.
  *
  * The caller only applies this to lines that carry a `<!-- pm-id -->` provenance
  * comment, so hand-written titles ending in `[foo]` are never disturbed — this
@@ -768,9 +769,9 @@ const TYPE_TAG_RE = new RegExp(`\\[(${PM_ITEM_TYPES.join("|")})\\]\\s*$`);
  * type set means a title ending in a non-type bracket (`Support [Safari]`) is
  * left intact regardless of the item's open/closed checkbox state.
  */
-export function extractTypeTag(text: string): { text: string; type?: string } {
-  const { text: cleaned, value } = extractTrailing(text, TYPE_TAG_RE);
-  return { text: cleaned, type: value };
+export function extractTypeTag(text: string, types: readonly string[] = PM_ITEM_TYPES): { text: string; type?: string } {
+  const { text: cleaned, value } = extractTrailing(text, LAST_BRACKET_RE);
+  return value !== undefined && types.includes(value) ? { text: cleaned, type: value } : { text, type: undefined };
 }
 
 /**
@@ -825,8 +826,9 @@ function sectionToTag(section: string): string {
  *  - priority markers (`(p1)`, `!`/`!!`/`!!!`) parsed out of the text
  *
  * @param file  absolute source path recorded on each item (for provenance)
+ * @param types the item types of the project, for the annotation of the exporter
  */
-export function parseMarkdownTodos(md: string, file?: string): TodoItem[] {
+export function parseMarkdownTodos(md: string, file?: string, types?: readonly string[]): TodoItem[] {
   // Split on either line ending. Both HEADER_RE and TODO_RE end in `$` with
   // patterns built from `.`, and neither `.` nor `$` accepts the `\r` a CRLF
   // file leaves at the end of every line - so a CRLF document parsed as `\n`
@@ -867,12 +869,11 @@ export function parseMarkdownTodos(md: string, file?: string): TodoItem[] {
       // gate on the checkbox: a user who exports open items and then ticks one
       // off (`- [ ] Task [Feature]` → `- [x] Task [Feature]`) before re-importing
       // must still have `[Feature]` recognised as the type tag, not folded into
-      // the title. Recognition is by the exact built-in type vocabulary
-      // (`PM_ITEM_TYPES`), so a title ending in a non-type bracket
+      // the title. Recognition is by the exact type vocabulary of the project, so a title ending in a non-type bracket
       // (`Support [Safari]`) is never touched; hand-written lines (no pm-id)
       // keep any trailing `[bracket]` verbatim.
       const { text: withoutType, type: itemType } = pmId
-        ? extractTypeTag(withoutId)
+        ? extractTypeTag(withoutId, types)
         : { text: withoutId, type: undefined };
       const { text, priority } = extractPriority(withoutType);
       const { text: withoutDue, deadline } = extractMarkdownDue(text);
@@ -1938,6 +1939,8 @@ function resolveGlob(pattern: string, cwd: string): string[] {
 interface TodoRuntime {
   client: PmClient;
   registry: RuntimeStatusRegistry;
+  /** The item types of the project and of the packages that are active. */
+  types: readonly string[];
   /** The start of every id in this tracker, and the fields that its project declares. */
   idPrefix: string;
   fields: RuntimeFieldRegistry;
@@ -1949,6 +1952,7 @@ async function todoRuntime(ctx: CommandHandlerContext | ImportExportContext): Pr
   return {
     client: ctx.sdk?.client ?? new PmClient({ pmRoot: ctx.pm_root, cwd: process.cwd(), author: readStringOption(ctx.options, "author") ?? process.env.PM_AUTHOR }),
     registry: resolveRuntimeStatusRegistry(settings.schema),
+    types: resolveItemTypeRegistry(settings, getActiveExtensionRegistrations()).types,
     idPrefix: settings.id_prefix,
     fields: resolveRuntimeFieldRegistry(settings.schema),
   };
@@ -2057,6 +2061,7 @@ function parseFileToNormalized(
   format: TodoImportFormat,
   mapping: TodoTxtMapping = "tags",
   registry: RuntimeStatusRegistry = DEFAULT_STATUS_REGISTRY,
+  types?: readonly string[],
 ): NormalizedTodo[] {
   if (format === "todojson") {
     return parsePiTodoDetails(md).todos.map((item) => ({
@@ -2134,7 +2139,7 @@ function parseFileToNormalized(
   // `checkbox` shares the markdown checkbox grammar; only the export layout
   // differs (flat list, no `# TODO` header / sections), so the same parser is
   // reused for both.
-  return parseMarkdownTodos(md, file).map((t) => ({
+  return parseMarkdownTodos(md, file, types).map((t) => ({
     checked: t.checked,
     text: t.text,
     priority: t.priority,
@@ -2546,7 +2551,7 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
   for (const file of opts.files) {
     const md = readTodoFile(file, "Failed to read file");
 
-    let todos = markOwnHeadings(md, parseFileToNormalized(md, file, opts.format, opts.todoTxtMapping, opts.registry));
+    let todos = markOwnHeadings(md, parseFileToNormalized(md, file, opts.format, opts.todoTxtMapping, opts.registry, opts.types));
     if (opts.section && opts.format === "markdown") {
       const want = opts.section.trim().toLowerCase();
       todos = todos.filter((t) => (t.section ?? "").toLowerCase() === want);
