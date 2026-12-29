@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Run the Bun gate of CI Deep at quick depth ([pm-todos-quick-bun-gate](https://github.com/unbraind/pm-todos/blob/main/.agents/pm/issues/pm-todos-quick-bun-gate.toon))
 - Reading an exported list back adds the item type to the title ([pm-todos-own-item-types](https://github.com/unbraind/pm-todos/blob/main/.agents/pm/issues/pm-todos-own-item-types.toon))
 
 ## 2026.12.29 - 2026-12-29

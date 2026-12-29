@@ -81,6 +81,9 @@ jobs:
       - name: Full Bun release gate
         if: matrix.package-manager == 'bun'
         env:
+          # The npm gate runs the same tests on the same Node at full depth, so the long random
+          # series need no second run.
+          PM_TEST_DEPTH: quick
           GH_TOKEN: ${{ github.token }}
         run: bun run release:check
 
