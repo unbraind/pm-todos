@@ -13,10 +13,10 @@ In addition to markdown, pm-todos imports and exports the de-facto [**todo.txt**
 ## Installation
 
 ```bash
-pm install npm:pm-todos --global
+pm package install npm:pm-todos --global
 ```
 
-> The `npm:` prefix is required. A bare `pm install pm-todos` resolves only a local
+> The `npm:` prefix is required. A bare `pm package install pm-todos` resolves only a local
 > directory or a bundled alias, never the registry, and a
 > `github.com/unbraind/pm-todos` source cannot work either — pm copies a GitHub
 > source as-is without building it, and this repository does not commit `dist/`.
@@ -24,7 +24,7 @@ pm install npm:pm-todos --global
 Or install locally:
 
 ```bash
-pm install npm:pm-todos
+pm package install npm:pm-todos
 ```
 
 Build manually:
