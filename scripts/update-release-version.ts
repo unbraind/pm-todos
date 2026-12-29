@@ -11,6 +11,12 @@ if (typeof packageJson.version !== "string" || packageJson.version.length === 0)
 }
 const version = packageJson.version;
 
+const source = readFileSync("index.ts", "utf8");
+const versionPattern = /^  version:[ \t]*(?:"[^"\r\n]+"|'[^'\r\n]+')/gm;
+if ([...source.matchAll(versionPattern)].length !== 1) {
+  throw new Error("index.ts: expected exactly one extension version field");
+}
+
 for (const file of ["manifest.json"]) {
   if (!existsSync(file)) continue;
   const json = JSON.parse(readFileSync(file, "utf8")) as VersionedJson;
@@ -18,12 +24,5 @@ for (const file of ["manifest.json"]) {
   writeFileSync(file, `${JSON.stringify(json, null, 2)}\n`, "utf8");
 }
 
-if (existsSync("index.ts")) {
-  const source = readFileSync("index.ts", "utf8");
-  const versionPattern = /version:\s*["'][^"']+["']/;
-  if (!versionPattern.test(source)) {
-    throw new Error("index.ts does not contain an extension version field");
-  }
-  writeFileSync("index.ts", source.replace(versionPattern, `version: "${version}"`), "utf8");
-}
+writeFileSync("index.ts", source.replace(versionPattern, `  version: "${version}"`), "utf8");
 

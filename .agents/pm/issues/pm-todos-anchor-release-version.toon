@@ -1,0 +1,22 @@
+id: pm-todos-anchor-release-version
+title: Anchor the release updater to the extension version field
+description: "The release updater matches the first version literal, so a preceding nested field can receive the package version."
+type: Issue
+status: open
+priority: 3
+tags: []
+created_at: "2026-12-29T20:01:08.212Z"
+updated_at: "2026-12-29T20:10:31.447Z"
+author: codex-agent
+acceptance_criteria: Only the single module version field is rewritten. Missing and duplicate fields are refused.
+comments[2]{created_at,author,text}:
+  "2026-12-29T20:01:14.356Z",codex-agent,Exercise the script with nested version fields on both sides of the extension field and with zero or two extension fields.
+  "2026-12-29T20:10:18.639Z",codex-agent,"The release updater counts anchored extension version literals before writing either file. With only the implementation reverted, all 3 tests failed: the leading nested field was rewritten and zero or duplicate extension fields were accepted. Restored code passed 3 of 3 via pm test --run --progress. Typecheck, build, test build, lint, docstrings and duplication passed."
+files[2]{path,scope,note}:
+  scripts/update-release-version.ts,project,Release version updater
+  test/update-release-version.test.ts,project,Nested field and match count regression
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  timeout 30s node --test --test-concurrency=2 test/update-release-version.test.ts,project,codex-agent,"2026-12-29T20:05:21.576Z",local_mutation,fix/title-that-ends-like-a-type
+docs[1]{path,scope,note}:
+  .github/workflows/release.yml,project,Release preparation caller
+body: ""
