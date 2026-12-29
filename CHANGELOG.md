@@ -1,10 +1,14 @@
 # Changelog
 
-## Unreleased
+## 2026.12.29 - 2026-12-29
 
 ### Fixed
 
 - Moving a backlog to another project loses its hierarchy, blockers, texts and comments ([pm-todos-two-projects](https://github.com/unbraind/pm-todos/blob/main/.agents/pm/issues/pm-todos-two-projects.toon))
+
+### Dependencies
+
+- Bump the pm-toolchain group with 2 updates ([#304](https://github.com/unbraind/pm-todos/pull/304))
 
 ## 2026.12.28 - 2026-12-28
 
