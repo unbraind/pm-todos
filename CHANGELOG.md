@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Reading an exported list back adds the item type to the title ([pm-todos-own-item-types](https://github.com/unbraind/pm-todos/blob/main/.agents/pm/issues/pm-todos-own-item-types.toon))
+
 ## 2026.12.29 - 2026-12-29
 
 ### Fixed
