@@ -1,0 +1,12 @@
+id: pm-todos-source-not-utf8
+title: An edited todo.txt file that is not UTF-8 replaces letters in the tracker without a word
+description: "The commands todos sources preview/apply and todos session apply read the edited file with readFileSync(path, 'utf8'), which turns every invalid byte into U+FFFD. A file that an editor saved as Latin-1 is accepted: the title 'Größe' arrives in the tracker as 'Gr', two replacement characters and 'e', and the receipt says ok. todos watch already refuses such a file, because it decodes with TextDecoder('utf-8', { fatal: true })."
+type: Issue
+status: open
+priority: 2
+tags[3]: data-loss,encoding,todo-txt
+created_at: "2026-12-30T23:32:00.647Z"
+updated_at: "2026-12-30T23:32:07.994Z"
+author: claude-agent
+acceptance_criteria: sources preview/apply and session preview/apply refuse a file with invalid UTF-8 with a typed refusal and a remedy and write nothing; valid UTF-8 with and without a byte order mark works as before; todos import is checked for the same loss
+body: ""

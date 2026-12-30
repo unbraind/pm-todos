@@ -126,6 +126,25 @@ test("merged source provenance reflects independent priority, tag and deadline c
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test("a token removed from the session text removes the tracker field", async () => {
+  const root = mkdtempSync(join(tmpdir(), "todos-removed-token-"));
+  const pmRoot = join(root, "tracker");
+  try {
+    const id = await seedEditingSession(root, pmRoot);
+    await update(id, { deadline: "2026-11-01", author: "test-agent" }, { pmRoot });
+    const exported = await exportTodoEditingSession(pmRoot);
+    assert.match(exported.text, / due:2026-11-01/);
+    const text = exported.text.replace(" due:2026-11-01", "");
+    const result = await applyTodoEditingSession(pmRoot, exported.session, text, { author: "test-agent" });
+    assert.deepEqual([result.ok, result.changed, result.applied], [true, 1, 1]);
+    const item = (await get(id, {}, { pmRoot })).item;
+    assert.equal(Object.hasOwn(item, "deadline"), false);
+    assert.equal(item.title, "Original"); assert.equal(item.priority, 2);
+    assert.equal((await exportTodoEditingSession(pmRoot)).text, text);
+    assert.equal((await applyTodoEditingSession(pmRoot, exported.session, text, { author: "test-agent" })).changed, 0);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test("held item lock deterministically rechecks a title changed after preview", async () => {
   const root = mkdtempSync(join(tmpdir(), "todos-held-lock-"));
   const pmRoot = join(root, "tracker");

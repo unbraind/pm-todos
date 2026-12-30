@@ -33,7 +33,7 @@ export interface TodoSourceExport {
 export type TodoSourceCode = "invalid_input" | "duplicate_ownership" | "source_scope" | "missing_row" | "foreign_owner" | "stale_revision" | "invalid_history" | "session_refused" | "busy" | "apply_failed" | "superseded" | "sdk_unavailable";
 /** One refusal and an actionable remedy, without echoing untrusted input. */
 export interface TodoSourceRefusal { code: TodoSourceCode; remedy: string; id?: string }
-/** Compact receipt; counts are finite safe integers in 0..1000, except files in 0..32. */
+/** Compact receipt; every count is bounded by the input limits: 1000 rows and 32 files. */
 export interface TodoSourceResult {
   ok: boolean;
   files: number;
@@ -60,7 +60,12 @@ export class TodoSourceError extends Error {
   }
 }
 /** Export and apply use one schema, including the producers' own output. */
-type Request = { action: "export"; selection: TodoSourceSelection } | { action: "apply"; manifest: TodoSourceManifest; files: TodoSourceFile[] };
+interface ExportRequest { action: "export"; selection: TodoSourceSelection }
+/** Files carry the edited text, apart from the manifest that must stay as exported. */
+interface ApplyRequest { action: "apply"; manifest: TodoSourceManifest; files: TodoSourceFile[] }
+/** Before validation only the action is known, because this module sets it. */
+type UncheckedExport = { action: "export"; selection: unknown };
+type UncheckedApply = { action: "apply"; manifest: unknown; files: unknown };
 interface Snapshot { document: ItemDocument; history: Awaited<ReturnType<TodoSourceSdk["readHistoryEntries"]>>; revision: string }
 const FIELD_NAMES = ["title", "priority", "tags", "deadline", "todos_creation_date", "todos_completion_date", "todos_kv", "todos_todotxt", "status"];
 const WRITE_FIELDS = new Set([...FIELD_NAMES.filter(field => field !== "status"), "todos_source_file"]);
@@ -107,14 +112,15 @@ function fileName(value: unknown): asserts value is string {
 function identity(value: unknown): asserts value is string {
   if (typeof value !== "string" || !/^[a-zA-Z0-9_-]{1,160}$/.test(value)) throw new Error();
 }
+/** Each action returns its own request, so a caller never has to ask which one came back. */
+function request(input: UncheckedExport): ExportRequest;
+function request(input: UncheckedApply): ApplyRequest;
 /** Validate all transport input once, before SDK reads, locks, files or journals. */
-function request(input: unknown): Request {
+function request(input: UncheckedExport | UncheckedApply): ExportRequest | ApplyRequest {
   try {
-    const root = object(input, ["action", "selection", "manifest", "files"]);
     const ids = new Set<string>(), names = new Set<string>();
-    if (root.action === "export") {
-      object(root, ["action", "selection"]);
-      const selection = object(root.selection, ["sources"]);
+    if (input.action === "export") {
+      const selection = object(input.selection, ["sources"]);
       for (const entry of array(selection.sources, 32)) {
         const source = object(entry, ["file", "ids"]); fileName(source.file);
         if (names.has(source.file)) throw new TodoSourceError("duplicate_ownership", "Select every file and row exactly once.");
@@ -125,9 +131,8 @@ function request(input: unknown): Request {
           ids.add(id);
         }
       }
-    } else if (root.action === "apply") {
-      object(root, ["action", "manifest", "files"]);
-      const manifest = object(root.manifest, ["version", "sources", "session", "digest"]);
+    } else {
+      const manifest = object(input.manifest, ["version", "sources", "session", "digest"]);
       if (manifest.version !== 1) throw new Error();
       for (const entry of array(manifest.sources, 32)) {
         const source = object(entry, ["file", "rows"]); fileName(source.file);
@@ -153,7 +158,7 @@ function request(input: unknown): Request {
       if (baselineIds.size !== ids.size || [...ids].some(id => !baselineIds.has(id))) throw new Error();
       const files = new Set<string>();
       let bytes = 0;
-      for (const value of array(root.files, 32)) {
+      for (const value of array(input.files, 32)) {
         const entry = object(value, ["file", "text"]); fileName(entry.file);
         if (!names.has(entry.file) || files.has(entry.file)) throw new TodoSourceError("source_scope", "Supply every manifest file exactly once; omit unrelated files.");
         files.add(entry.file);
@@ -162,14 +167,14 @@ function request(input: unknown): Request {
         bytes += Buffer.byteLength(entry.text);
       }
       if (bytes > MAX_BYTES || files.size !== names.size) throw new TodoSourceError("source_scope", "Supply exactly the selected files, with at most 4 MiB of text in total.");
-      const typed = root.manifest as TodoSourceManifest;
+      const typed = input.manifest as TodoSourceManifest;
       if (typed.digest !== hash({ version: typed.version, sources: typed.sources, session: typed.session })) throw new Error();
       // The existing producer/validator remains the authority for the embedded session.
       const baseline = typed.session.entries.map(row => `${row.line} pm-session:${row.id}\n`).join("");
       if (planTodoEditingSession(typed.session, baseline, []).result.refusals.some(refusal => refusal.code === "invalid_session")) throw new Error();
-    } else throw new Error();
+    }
     if (!names.size || !ids.size || ids.size > 1000) throw new Error();
-    return structuredClone(input) as Request;
+    return structuredClone(input) as ExportRequest | ApplyRequest;
   } catch (error) {
     if (error instanceof TodoSourceError) throw error;
     throw new TodoSourceError("invalid_input", "Use an unchanged version 1 manifest or an explicit selection: 1..32 distinct relative files, 1..1000 unique rows and dense JSON arrays.");
@@ -185,9 +190,7 @@ export function parseTodoSourceManifest(input: unknown): TodoSourceManifest {
       return { file: source.file, text: "" };
     });
   } catch { throw new TodoSourceError("invalid_input", "Use the unchanged source manifest from export."); }
-  const parsed = request({ action: "apply", manifest: input, files });
-  if (parsed.action !== "apply") throw new Error("unreachable");
-  return parsed.manifest;
+  return request({ action: "apply", manifest: input, files }).manifest;
 }
 /** Verify authoritative native documents and their complete immutable history, without cache trust. */
 async function snapshot(core: TodoSourceSdk, pmRoot: string, settings: PmSettings, id: string, document?: ItemDocument): Promise<Snapshot> {
@@ -196,6 +199,8 @@ async function snapshot(core: TodoSourceSdk, pmRoot: string, settings: PmSetting
     const located = await core.locateItem(pmRoot, id, settings.id_prefix, settings.item_format, core.resolveItemTypeRegistry(settings, core.getActiveExtensionRegistrations()).type_to_folder);
     if (!located) throw new TodoSourceError("stale_revision", "Restore the missing row or export a fresh selection.", id);
     document = (await core.readLocatedItem(located, { schema: settings.schema, extensionFieldNames: todoExtensionFieldNames(core) })).document;
+    // The SDK also finds an item by its short or differently cased id, but the history file has only the complete one.
+    if (document.metadata.id !== id) throw new TodoSourceError("invalid_input", "Select canonical complete item ids.", id);
   }
   const history = await core.readHistoryEntries(core.getHistoryPath(pmRoot, id), id);
   if (!history.length || !core.verifyHistoryEntries(history, document).ok) throw new TodoSourceError("invalid_history", "Inspect pm health and preserve the damaged history; export again only after integrity is restored.", id);
@@ -282,7 +287,6 @@ function proposals(manifest: TodoSourceManifest, files: TodoSourceFile[], curren
 /** Export exactly the authorized ids; unsupported rows fail individually with their identity. */
 export async function exportTodoSourceSelection(pmRoot: string, input: unknown, options: { sdk?: TodoSourceSdk } = {}): Promise<TodoSourceExport> {
   const parsed = request({ action: "export", selection: input });
-  if (parsed.action !== "export") throw new Error("unreachable");
   const core = sdk(options.sdk);
   return withTodoWorkspace(core, pmRoot, async () => {
     const settings = await core.readSettings(pmRoot);
@@ -297,7 +301,6 @@ export async function exportTodoSourceSelection(pmRoot: string, input: unknown, 
       for (const id of source.ids) {
         try {
         const current = await snapshot(core, pmRoot, settings, id);
-        if (current.document.metadata.id !== id) throw new TodoSourceError("invalid_input", "Select canonical complete item ids.");
         const owner = current.document.metadata.todos_source_file ?? null;
         if (owner !== null && owner !== source.file) throw new TodoSourceError("foreign_owner", "Select this row under its current owning file, then move its identified line.", id);
         let exported: ReturnType<typeof createTodoEditingSession>;
@@ -306,9 +309,10 @@ export async function exportTodoSourceSelection(pmRoot: string, input: unknown, 
         texts.push(exported.text); snapshots.set(id, current);
         rows.push({ id, revision: current.revision, owner: owner as string | null });
         } catch (error) {
-          if (!(error instanceof TodoSourceError)) throw error;
+          // snapshot() turns every failure into a TodoSourceError, and so does the serializer call above.
+          const { code, remedy } = error as TodoSourceError;
           skipped++;
-          if (refusals.length < 20) refusals.push({ code: error.code, remedy: error.remedy, id });
+          if (refusals.length < 20) refusals.push({ code, remedy, id });
         }
       }
       sources.push({ file: source.file, rows }); files.push({ file: source.file, text: texts.join("") });
@@ -324,11 +328,6 @@ export async function exportTodoSourceSelection(pmRoot: string, input: unknown, 
     return { manifest, files, skipped, refusals };
   });
 }
-/** Validate numeric output as well as input; counts never depend on floating-point ratios. */
-function receipt(result: TodoSourceResult): TodoSourceResult {
-  for (const key of ["files", "selected", "changed", "applied", "moved", "unchanged"] as const) if (!Number.isSafeInteger(result[key]) || result[key] < 0 || result[key] > (key === "files" ? 32 : 1000)) throw new Error("Invalid selection receipt count");
-  return result;
-}
 /** Apply controls include deterministic observers for crash and concurrent-writer acceptance. */
 export interface TodoSourceApplyOptions {
   author: string;
@@ -342,7 +341,6 @@ export async function applyTodoSourceSelection(pmRoot: string, manifest: unknown
   let result: TodoSourceResult = { ok: false, files: 0, selected: 0, changed: 0, applied: 0, moved: 0, unchanged: 0, refusals: [] };
   try {
     const parsed = request({ action: "apply", manifest, files });
-    if (parsed.action !== "apply") throw new Error("unreachable");
     if (!validTodoApplyOptions(options)) throw new TodoSourceError("invalid_input", "Supply a bounded nonempty author and an optional boolean dryRun.");
     const core = sdk(options.sdk);
     return await withTodoWorkspace(core, pmRoot, async () => {
@@ -350,7 +348,8 @@ export async function applyTodoSourceSelection(pmRoot: string, manifest: unknown
       const registry = core.resolveRuntimeStatusRegistry(settings.schema);
       parsed.files = parsed.files.map(file => ({ file: file.file, text: normalizeTodoEditingText(file.text) }));
       const rows = parsed.manifest.sources.flatMap(source => source.rows);
-      const transaction = core.deriveMutationTransactionId(JSON.stringify(["pm-todos-source-v1", parsed.manifest.digest, [...parsed.files].sort((a,b) => a.file < b.file ? -1 : a.file > b.file ? 1 : 0).map(file => [file.file, file.text.split("\n").filter(Boolean).sort()])]));
+      // request() accepts every file name once, so the order of the files never decides the transaction.
+      const transaction = core.deriveMutationTransactionId(JSON.stringify(["pm-todos-source-v1", parsed.manifest.digest, [...parsed.files].sort((a, b) => a.file < b.file ? -1 : 1).map(file => [file.file, file.text.split("\n").filter(Boolean).sort()])]));
       result = { ...result, files: parsed.files.length, selected: rows.length, transaction };
       const baselines = new Map<string, Snapshot>();
       for (const row of rows) baselines.set(row.id, revisionBaseline(core, await snapshot(core, pmRoot, settings, row.id), row, transaction));
@@ -377,13 +376,14 @@ export async function applyTodoSourceSelection(pmRoot: string, manifest: unknown
       const plan = async () => proposals(parsed.manifest, parsed.files, await readAll(), registry);
       const initial = await plan();
       result = { ...result, ok: true, changed: initial.patches.length, moved: initial.moved, unchanged: rows.length - initial.patches.length };
-      if (options.dryRun || (!initial.patches.length && !hasTransactionHistory)) return receipt(result);
+      if (options.dryRun || (!initial.patches.length && !hasTransactionHistory)) return result;
       const lease = await core.acquireLockLease(pmRoot, "pm-todos-source-selection", 120, options.author, false, false, settings.locks.wait_ms);
       try {
         return await lease.fence(async () => {
+          // plan() refuses every revision but the exported ones and those of this transaction. So a peer that finished
+          // the same selection in the meantime left its history, and the coordinator below replays its journal.
           const locked = await plan();
           result = { ...result, changed: locked.patches.length, moved: locked.moved, unchanged: rows.length - locked.patches.length };
-          if (!locked.patches.length && !hasTransactionHistory) return receipt(result);
           const steps: WorkspaceTransactionStep[] = rows.map(row => ({
             id: row.id,
             async inspect() {
@@ -438,7 +438,7 @@ export async function applyTodoSourceSelection(pmRoot: string, manifest: unknown
           if (options.commit) await options.commit(controls);
           else await core.commitWorkspaceTransaction({ ...controls, pmRoot });
           if ((await plan()).patches.length) throw new TodoSourceError("apply_failed", "The native transaction did not complete every selected row. Preserve the journal and reconcile the remaining targets before retrying.");
-          return receipt(result);
+          return result;
         });
       } finally { await lease.release(); }
     });
@@ -456,6 +456,6 @@ export async function applyTodoSourceSelection(pmRoot: string, manifest: unknown
     const reason = refusal ?? (code === "lock_conflict" || code === "lock_lost"
       ? new TodoSourceError("busy", "A peer owns the selection or an item lease. Retain the same input, wait for the peer and preview again.")
       : new TodoSourceError("apply_failed", "Preserve the native transaction journal and preview the same input before recovery; export fresh only after reconciling stale targets."));
-    return receipt({ ...result, ok: false, refusals: [{ code: reason.code, remedy: reason.remedy, ...(reason.id ? { id: reason.id } : {}) }] });
+    return { ...result, ok: false, refusals: [{ code: reason.code, remedy: reason.remedy, ...(reason.id ? { id: reason.id } : {}) }] };
   }
 }
