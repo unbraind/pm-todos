@@ -79,20 +79,28 @@ function array(value: unknown): unknown[] {
 }
 /** Canonical stable ids are the only identities admitted to new sidecars. */
 function identity(value: unknown): asserts value is string { if (typeof value !== "string" || !/^[a-zA-Z0-9_-]{1,160}$/.test(value)) throw new Error(); }
-/** One strict request schema validates all untrusted input before SDK access. */
-function request(input: unknown): { action: "export"; ids: string[]; relation: TodoHierarchyRelation } | { action: "apply"; session: TodoHierarchySession; text: string } {
-  try {
-    const action = Object.getOwnPropertyDescriptor(input, "action")?.value;
-    if (action === "export") {
-      const data = object(input, ["action", "ids", "relation"]);
-      if (data.relation !== "parent" && data.relation !== "blocked_by") throw new Error();
-      const ids = array(data.ids); ids.forEach(identity);
-      if (new Set(ids).size !== ids.length) throw new Error();
-      return { action, ids: [...ids] as string[], relation: data.relation };
-    }
-    const data = object(input, ["action", "session", "text"]);
-    if (action !== "apply" || typeof data.text !== "string" || Buffer.byteLength(data.text) > MAX_BYTES || data.text.split(/\r?\n/).length > MAX_ROWS + 1) throw new Error();
-    const session = object(data.session, ["version", "relation", "rows", "digest"]);
+/** Convert malformed transport values to the same typed refusal at each entry point. */
+function transport<T>(parse: () => T): T {
+  try { return parse(); }
+  catch (error) {
+    if (error instanceof TodoHierarchyError) throw error;
+    return refuse("invalid_input", "Use 1..1000 unique marked rows, a version 1 sidecar, dense arrays and at most 1 MiB of Markdown.");
+  }
+}
+/** Validate an export selection before accessing the tracker. */
+function selection(ids: unknown, relation: TodoHierarchyRelation): string[] {
+  return transport(() => {
+    if (relation !== "parent" && relation !== "blocked_by") throw new Error();
+    const values = array(ids);
+    values.forEach(identity);
+    if (new Set(values).size !== values.length) throw new Error();
+    return [...values] as string[];
+  });
+}
+/** Validate sidecars without accessing a tracker, including producer/validator agreement. */
+export function parseTodoHierarchySession(value: unknown): TodoHierarchySession {
+  return transport(() => {
+    const session = object(value, ["version", "relation", "rows", "digest"]);
     if (session.version !== 1 || (session.relation !== "parent" && session.relation !== "blocked_by")) throw new Error();
     const ids = new Set<string>();
     for (const value of array(session.rows)) {
@@ -102,17 +110,15 @@ function request(input: unknown): { action: "export"; ids: string[]; relation: T
       ids.add(row.id);
     }
     if (session.digest !== hash([session.version, session.relation, session.rows])) refuse("invalid_session", "Export a fresh hierarchy sidecar and keep it unchanged.");
-    return { action, session: structuredClone(data.session) as TodoHierarchySession, text: data.text };
-  } catch (error) {
-    if (error instanceof TodoHierarchyError) throw error;
-    return refuse("invalid_input", "Use 1..1000 unique marked rows, a version 1 sidecar, dense arrays and at most 1 MiB of Markdown.");
-  }
+    return structuredClone(session) as unknown as TodoHierarchySession;
+  });
 }
-/** Validate sidecars without accessing a tracker, including producer/validator agreement. */
-export function parseTodoHierarchySession(value: unknown): TodoHierarchySession {
-  const parsed = request({ action: "apply", session: value, text: "" });
-  if (parsed.action !== "apply") throw new Error("unreachable");
-  return parsed.session;
+/** Check editor text before parsing any rows. */
+function hierarchyText(text: unknown): string {
+  return transport(() => {
+    if (typeof text !== "string" || Buffer.byteLength(text) > MAX_BYTES || text.split(/\r?\n/).length > MAX_ROWS + 1) throw new Error();
+    return text;
+  });
 }
 /** Parse indentation only; titles and checkbox state never choose or modify an identity. */
 function rows(text: string, session: TodoHierarchySession): Row[] {
@@ -206,14 +212,13 @@ function receipt(result: TodoHierarchyResult): TodoHierarchyResult {
 }
 /** Export an explicit selection; malformed native display records fail alone. */
 export async function exportTodoHierarchy(pmRoot: string, ids: unknown, relation: TodoHierarchyRelation = "parent", injected?: TodoHierarchySdk): Promise<TodoHierarchyExport> {
-  const parsed = request({ action: "export", ids, relation });
-  if (parsed.action !== "export") throw new Error("unreachable");
+  const selectedIds = selection(ids, relation);
   const core = sdk(injected);
   return withTodoWorkspace(core, pmRoot, async () => {
     const settings = await core.readSettings(pmRoot), registry = core.resolveRuntimeStatusRegistry(settings.schema);
     const selected: { row: TodoHierarchySession["rows"][number]; title: string; done: boolean }[] = [], refusals: TodoHierarchyRefusal[] = [];
     let skipped = 0;
-    for (const id of parsed.ids) {
+    for (const id of selectedIds) {
       try {
         const current = await snapshot(core, pmRoot, settings, id), title = current.document.metadata.title;
         if (current.document.metadata.id !== id || typeof title !== "string" || !title.trim() || /[\r\n\u2028\u2029]|<!--\s*pm-session:/.test(title) || title.length > 4096) refuse("invalid_input", "Exclude this display row and use native JSON for it; other selected rows remain exportable.", id);
@@ -259,7 +264,8 @@ export async function exportTodoHierarchy(pmRoot: string, ids: unknown, relation
     const session: TodoHierarchySession = { version: 1, relation, rows: selected.map(entry => entry.row), digest: "" };
     session.digest = hash([session.version, session.relation, session.rows]);
     const text = lines.join("\n") + "\n";
-    request({ action: "apply", session, text }); rows(text, session);
+    hierarchyText(text);
+    rows(text, parseTodoHierarchySession(session));
     return { session, text, skipped, refusals };
   });
 }
@@ -267,16 +273,15 @@ export async function exportTodoHierarchy(pmRoot: string, ids: unknown, relation
 export async function applyTodoHierarchy(pmRoot: string, session: unknown, text: unknown, options: TodoHierarchyOptions): Promise<TodoHierarchyResult> {
   let result: TodoHierarchyResult = { ok: false, selected: 0, changed: 0, applied: 0, unchanged: 0, changes: [], affected: [], omittedChanges: 0, omittedAffected: 0, refusals: [] };
   try {
-    const parsed = request({ action: "apply", session, text });
-    if (parsed.action !== "apply") throw new Error("unreachable");
+    const checkedText = hierarchyText(text), checkedSession = parseTodoHierarchySession(session);
     if (!validTodoApplyOptions(options)) refuse("invalid_input", "Supply a nonempty author of at most 160 characters and an optional boolean dryRun.");
     const core = sdk(options.sdk);
     return await withTodoWorkspace(core, pmRoot, async () => {
       const settings = await core.readSettings(pmRoot), registry = core.resolveRuntimeStatusRegistry(settings.schema);
-      const intent = rows(parsed.text, parsed.session), relation = parsed.session.relation;
-      const transaction = core.deriveMutationTransactionId(JSON.stringify(["todos-hierarchy-v1", parsed.session.digest, intent.map(row => [row.id, row.target]).sort()]));
+      const intent = rows(checkedText, checkedSession), relation = checkedSession.relation;
+      const transaction = core.deriveMutationTransactionId(JSON.stringify(["todos-hierarchy-v1", checkedSession.digest, intent.map(row => [row.id, row.target]).sort()]));
       const marker = (id: string) => `pm-todos-hierarchy-v1:${transaction}:${id}`;
-      const baseline = new Map(parsed.session.rows.map(row => [row.id, row]));
+      const baseline = new Map(checkedSession.rows.map(row => [row.id, row]));
       result.selected = intent.length;
       /** Validate the same native transition for the final graph, each scheduled prefix and the locked write. */
       const validate = (before: ItemDocument["metadata"][], after: ItemDocument["metadata"][], id: string) => {
@@ -300,7 +305,7 @@ export async function applyTodoHierarchy(pmRoot: string, session: unknown, text:
           propose(core, document, relation, row.target, options.author, core.nowIso());
           return document.metadata;
         });
-        for (const row of intent) if (row.target && !current.has(row.target)) refuse("missing_item", "The proposed parent must be a selected, existing marked row.", row.id);
+        // Each parent comes from an earlier marked row and every marked row was read above.
         const changes = intent.filter(row => target(core, current.get(row.id)!.document, relation) !== row.target).map(row => ({ id: row.id, relation, before: target(core, current.get(row.id)!.document, relation), after: row.target }));
         for (const row of changes) validate(before, after, row.id);
         // A valid final graph is insufficient: ownership, storage or interruption

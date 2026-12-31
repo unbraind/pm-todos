@@ -1,6 +1,7 @@
 import { testDepth, testTime } from "./support/depth.ts";
 /** Real tracker acceptance for reviewed checklist relationships, including replay and races. */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs, { rmSync, readFileSync, writeFileSync, mkdirSync, symlinkSync, cpSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { dirname, join, resolve } from "node:path";
@@ -509,4 +510,108 @@ test("hierarchy export limits selection bytes and retains typed refusals", async
     writeFileSync(selection, original);
     assert.deepEqual((await run("invalid")).result, { ok: false, refusals: [{ code: "invalid_input", remedy: "Use 1..1000 unique marked rows, a version 1 sidecar, dense arrays and at most 1 MiB of Markdown." }] });
   } finally { t.mock.restoreAll(); syncBuiltinESMExports(); process.exitCode = exitCode; }
+});
+
+test("sidecar parsing rejects extra fields, hidden positions, invalid headers and invalid revisions", async t => {
+  const f = await fixture(t, 2), { session } = await checkout(f.pmRoot, f.ids);
+  const hidden = Object.defineProperty([...session.rows], "0", { enumerable: false });
+  const concealed = Object.defineProperty({ ...session }, "rows", { enumerable: false });
+  const row = { ...session.rows[0], revision: "invalid" };
+  const duplicate = [session.rows[0], session.rows[0]];
+  for (const bad of [
+    { ...session, extra: true }, concealed, { ...session, rows: hidden },
+    { ...session, version: 2 }, { ...session, relation: "foreign" },
+    { ...session, rows: [row] }, { ...session, rows: duplicate },
+  ]) {
+    const digest = createHash("sha256").update(JSON.stringify([bad.version, bad.relation, bad.rows])).digest("hex");
+    Object.defineProperty(bad, "digest", { value: digest });
+    assert.throws(() => parseTodoHierarchySession(bad), { message: "invalid_input" });
+  }
+});
+
+test("clearing the only blocker deletes the dependency field", async t => {
+  const f = await fixture(t, 2), [parent, child] = f.ids;
+  await f.client.update(child, { blockedBy: parent, dep: [`id=${parent},kind=blocked_by`] });
+  const exported = await checkout(f.pmRoot, f.ids, "blocked_by");
+  const result = await apply(f.pmRoot, exported.session, markdown(f.ids, [null, null]), { author: "hierarchy-test" });
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.applied, 1);
+  const [document] = await state(f.pmRoot, [child]);
+  assert.equal(Object.hasOwn(document, "dependencies"), false);
+  assert.equal(Object.hasOwn(document, "blocked_by"), false);
+});
+
+test("hierarchy export refuses an empty readable selection and an existing legacy cycle", async t => {
+  const f = await fixture(t, 2);
+  await assert.rejects(checkout(f.pmRoot, ["missing-row"]), { detail: { code: "invalid_input", remedy: "Select at least one readable native item with a single-line title." } });
+  const settings = await core.readSettings(f.pmRoot);
+  for (const [index, id] of f.ids.entries()) {
+    await core.mutateItem({ pmRoot: f.pmRoot, settings, id, op: "update", author: "hierarchy-test", mutate(document) {
+      document.metadata.parent = f.ids[1 - index];
+      return { changedFields: ["parent"] };
+    } });
+  }
+  await assert.rejects(checkout(f.pmRoot, f.ids), { message: "cycle" });
+});
+
+test("export reports the first selected row beyond the indentation limit", async t => {
+  const f = await fixture(t, 1);
+  for (let index = 1; index <= 101; index++) {
+    const { item } = await f.client.create({ id: `deep-${index}`, title: `Depth ${index}`, type: "Task", parent: f.ids[index - 1] });
+    f.ids.push(item.id);
+  }
+  await assert.rejects(checkout(f.pmRoot, f.ids), { detail: {
+    code: "ambiguous_indent", id: f.ids[101], remedy: "Export a shallower selection with at most 100 hierarchy levels.",
+  } });
+});
+
+test("preview distinguishes a truncated traversal from an oversized union", async t => {
+  const f = await fixture(t, 2), [parent, child] = f.ids;
+  const settings = await core.readSettings(f.pmRoot);
+  const registry = core.resolveItemTypeRegistry(settings);
+  const located = await core.locateItem(f.pmRoot, child, settings.id_prefix, settings.item_format, registry.type_to_folder);
+  assert.ok(located);
+  const { document } = await core.readLocatedItem(located, { schema: settings.schema });
+  const dir = dirname(located.itemPath);
+  const exported = await checkout(f.pmRoot, f.ids);
+  for (let index = 0; index <= 1000; index++) {
+    const id = core.normalizeItemId(`descendant-${index}`, settings.id_prefix);
+    const path = join(dir, id + ".toon");
+    writeFileSync(path, core.serializeItemDocument({ ...document, metadata: { ...document.metadata, id, parent: child } }, { format: settings.item_format }));
+    if (index !== 999 && index !== 1000) continue;
+    const complete = await core.listAllComplete({}, { pmRoot: f.pmRoot });
+    assert.equal(complete.items.length, index + 3);
+    const result = await apply(f.pmRoot, exported.session, markdown(f.ids, [null, parent]), { author: "hierarchy-test", dryRun: true });
+    if (index === 999) {
+      assert.equal(result.ok, false, JSON.stringify(result));
+      assert.equal(result.applied, 0);
+      assert.deepEqual(result.refusals[0], { code: "invalid_input", remedy: "Narrow the affected topology to at most 1000 nodes." });
+    } else {
+      assert.equal(result.ok, false, JSON.stringify(result));
+      assert.equal(result.applied, 0);
+      assert.deepEqual(result.refusals[0], { code: "invalid_input", id: child, remedy: "Narrow the affected topology to at most 1000 nodes." });
+    }
+  }
+});
+
+test("apply refuses when the locked item differs from an independently verified revision", async t => {
+  const f = await fixture(t, 2), [parent, child] = f.ids;
+  const exported = await checkout(f.pmRoot, f.ids), text = markdown(f.ids, [null, parent]);
+  const replica = join(f.root, "replica");
+  cpSync(f.pmRoot, replica, { recursive: true });
+  const result = await apply(replica, exported.session, text, { author: "hierarchy-test" });
+  assert.equal(result.applied, 1, JSON.stringify(result));
+  const located = await core.locateItem(replica, child);
+  const local = await core.locateItem(f.pmRoot, child);
+  assert.ok(located && local);
+  const history = readFileSync(core.getHistoryPath(replica, child));
+  const refusal = await apply(f.pmRoot, exported.session, text, { author: "hierarchy-test", onBoundary(at) {
+    if (at !== "locked") return;
+    // Simulate recovery replacing the verified file/history pair outside the native lease.
+    writeFileSync(local.itemPath, readFileSync(located.itemPath));
+    writeFileSync(core.getHistoryPath(f.pmRoot, child), history);
+  } });
+  assert.deepEqual(refusal.refusals[0], { code: "stale_revision", id: child, remedy: "The native locked document differs from the verified SDK revision. Preview again." });
+  assert.equal(refusal.applied, 0);
+  assert.deepEqual(readFileSync(core.getHistoryPath(f.pmRoot, child)), history);
 });
