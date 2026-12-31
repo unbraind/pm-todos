@@ -1,7 +1,8 @@
 import { testDepth, testTime } from "./support/depth.ts";
 /** Real tracker acceptance for reviewed checklist relationships, including replay and races. */
 import assert from "node:assert/strict";
-import { rmSync, readFileSync, writeFileSync, mkdirSync, symlinkSync, cpSync } from "node:fs";
+import fs, { rmSync, readFileSync, writeFileSync, mkdirSync, symlinkSync, cpSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
@@ -466,4 +467,46 @@ process.stdout.write(JSON.stringify(receipt));`;
   assert.equal(result.error, undefined); assert.equal(result.status, 0, result.stderr);
   const receipt = JSON.parse(result.stdout) as TodoHierarchyResult;
   assert.equal(receipt.ok, false); assert.equal(receipt.refusals[0].code, "orphan_row"); assert.equal(receipt.applied, 0);
+});
+
+test("hierarchy export limits selection bytes and retains typed refusals", async t => {
+  const f = await fixture(t, 1);
+  const h = await createExtensionTestHarness(extension, { name: "pm-todos", capabilities: ["commands", "schema", "importers", "preflight"] });
+  const file = join(f.root, "limited.md"), session = join(f.root, "limited.json"), selection = join(f.root, "selection.json");
+  const original = JSON.stringify(f.ids), padding = " ".repeat(256 * 1024);
+  const nativeFstat = fs.fstatSync, nativeRead = fs.readFileSync;
+  writeFileSync(selection, original + padding);
+  const inode = fs.statSync(selection).ino;
+  let readSelection = false, grow = false;
+  t.mock.method(fs, "fstatSync", ((fd: number) => {
+    const stat = nativeFstat(fd);
+    if (grow && stat.ino === inode) {
+      grow = false;
+      fs.appendFileSync(selection, padding);
+    }
+    return stat;
+  }) as typeof nativeFstat);
+  t.mock.method(fs, "readFileSync", ((...args: Parameters<typeof nativeRead>) => {
+    if (typeof args[0] === "number" && nativeFstat(args[0]).ino === inode) readSelection = true;
+    return nativeRead(...args);
+  }) as typeof nativeRead);
+  syncBuiltinESMExports();
+  const exitCode = process.exitCode;
+  /** Dispatch the public command through the real extension harness and scratch tracker. */
+  async function run(relation?: string) {
+    return await h.runCommand({ command: "todos hierarchy", args: ["export"], options: { file, session, selection, ...(relation ? { relation } : {}) }, pmRoot: f.pmRoot });
+  }
+  try {
+    assert.match(JSON.stringify(await run()), /Use todos hierarchy export/);
+    assert.equal(readSelection, false);
+    assert.equal(process.exitCode, 1);
+    writeFileSync(selection, original);
+    grow = true;
+    assert.match(JSON.stringify(await run()), /Use todos hierarchy export/);
+    assert.equal(readSelection, true);
+    assert.equal(fs.existsSync(file), false);
+    assert.equal(fs.existsSync(session), false);
+    writeFileSync(selection, original);
+    assert.deepEqual((await run("invalid")).result, { ok: false, refusals: [{ code: "invalid_input", remedy: "Use 1..1000 unique marked rows, a version 1 sidecar, dense arrays and at most 1 MiB of Markdown." }] });
+  } finally { t.mock.restoreAll(); syncBuiltinESMExports(); process.exitCode = exitCode; }
 });
