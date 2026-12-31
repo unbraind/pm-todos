@@ -2,9 +2,13 @@
 
 ## Unreleased
 
+### Fixed
+
+- Name a short item id as the reason instead of a damaged history, and test or remove 39 places that no test ran ([pm-todos-hidden-coverage-gaps](https://github.com/unbraind/pm-todos/blob/main/.agents/pm/issues/pm-todos-hidden-coverage-gaps.toon))
+
 ### Dependencies
 
-- Bump the pm-toolchain group with 3 updates
+- Bump the pm-toolchain group with 3 updates ([#312](https://github.com/unbraind/pm-todos/pull/312))
 - Bump minimatch from 11.0.12 to 11.0.31 ([#311](https://github.com/unbraind/pm-todos/pull/311))
 
 ## 2026.12.30 - 2026-12-30

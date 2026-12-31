@@ -76,8 +76,8 @@ policy. They are not authentication signatures.
 Receipts use compact TOON by default or JSON with `--json`. They contain bounded
 counts (`files`, `selected`, `changed`, `applied`, `moved`, `unchanged`), the native
 transaction ID and typed refusals with remedies, without task values. Export
-reports `skipped` and at most 20 refusals. Counts are checked as finite safe
-integers. `moved` counts proposed ownership assignments, including initial ones.
+reports `skipped` and at most 20 refusals. The input limits bound every count:
+at most 32 files and 1000 rows. `moved` counts proposed ownership assignments, including initial ones.
 Preview runs the same normalization, field planner and ownership checks as apply.
 Whitespace and CRLF use the existing fidelity producer, including for journal
 identity. A successful replay reads the current native targets and reports zero

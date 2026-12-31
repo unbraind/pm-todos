@@ -174,17 +174,60 @@ for (const field of ["todos_source_file", "priority"] as const) {
   });
 }
 
-test("compensation intent refuses journal values that differ from the exported native baseline", async t => {
-  const f = await fixture(t, 2);
+/** Stop a rollback before its first compensation and read the journal that the next attempt will use. */
+async function interruptedJournal(f: Awaited<ReturnType<typeof fixture>>) {
   const interrupted = await interruptSourceRollback(apply, f.pmRoot, f.exported.manifest, f.exported.files, { sdk: core, point: "compensating" });
-  const path = join(f.pmRoot, "transactions", "sdk", interrupted.transaction! + ".json");
-  const saved = await journal(f.pmRoot, interrupted.transaction!);
-  (saved.compensationData[f.selected[1]] as Record<string, unknown>).todos_source_file = "peer.txt";
-  writeFileSync(path, JSON.stringify(saved));
+  return { path: join(f.pmRoot, "transactions", "sdk", interrupted.transaction! + ".json"), saved: await journal(f.pmRoot, interrupted.transaction!) };
+}
+
+/** Another attempt must fail without a change of any item or history. */
+async function refusedWithoutWrite(f: Awaited<ReturnType<typeof fixture>>) {
   const before = await values(f), streams = historyStreams(f);
   const result = await attemptRecovery(f);
   await assertUnchanged(f, before, streams);
-  assert.equal(result.ok, false); assert.equal(result.refusals[0].code, "apply_failed");
+  assert.equal(result.ok, false);
+  return result;
+}
+
+test("compensation intent refuses journal values that differ from the exported native baseline", async t => {
+  const f = await fixture(t, 2);
+  const { path, saved } = await interruptedJournal(f);
+  (saved.compensationData[f.selected[1]] as Record<string, unknown>).todos_source_file = "peer.txt";
+  writeFileSync(path, JSON.stringify(saved));
+  assert.equal((await refusedWithoutWrite(f)).refusals[0].code, "apply_failed");
+});
+
+test("damaged compensation data keeps the written row and names the journal", async t => {
+  const f = await fixture(t, 2);
+  const { path, saved } = await interruptedJournal(f), id = f.selected[1], { [id]: _removed, ...others } = saved.compensationData;
+  for (const compensationData of [others, ...[null, [], "text"].map(value => ({ ...others, [id]: value }))]) {
+    writeFileSync(path, JSON.stringify({ ...saved, compensationData }));
+    const result = await refusedWithoutWrite(f);
+    assert.deepEqual(result.refusals, [{ code: "apply_failed", remedy: "Preserve and inspect the native transaction journal before retrying.", id }]);
+  }
+  writeFileSync(path, JSON.stringify(saved));
+  assert.equal((await attemptRecovery(f)).ok, true);
+});
+
+test("compensating a row that is not applied writes nothing and needs no saved values", async t => {
+  const f = await fixture(t, 2), before = await values(f);
+  let finished = false;
+  const result = await attemptRecovery(f, { async commit(options) {
+    const [step] = options.steps;
+    await step.compensate(undefined);
+    assert.equal((await historyFor(f, 0)).length, 1);
+    const saved = await step.prepareCompensation?.(undefined);
+    await step.apply(undefined, async () => {});
+    await step.compensate(saved);
+    // A coordinator that crashed before it recorded the compensation calls it again.
+    await step.compensate(undefined);
+    finished = true;
+    throw new Error("Coordinator stopped after the rollback");
+  } });
+  assert.equal(finished, true, JSON.stringify(result));
+  assert.equal(result.ok, false); assert.equal(result.applied, 0);
+  assert.deepEqual((await historyFor(f, 0)).slice(1).map(entry => entry.message?.split(":").at(-1)), ["apply", "compensate"]);
+  assert.deepEqual(await values(f), before);
 });
 
 test("a coordinator completing only a subset cannot produce an ok selection receipt", async t => {

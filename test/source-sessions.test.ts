@@ -1,14 +1,15 @@
 import { testDepth, testTime } from "./support/depth.ts";
 /** Real, non-git SDK acceptance plus a seeded independent state machine. */
 import assert from "node:assert/strict";
-import fs, { rmSync, readFileSync, writeFileSync, mkdirSync, symlinkSync } from "node:fs";
+import { createHash } from "node:crypto";
+import fs, { rmSync, readdirSync, readFileSync, writeFileSync, mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { syncBuiltinESMExports } from "node:module";
 import test from "node:test";
 import { plainTracker } from "./support/workspaces.ts";
 import * as core from "@unbrained/pm-cli/sdk";
 import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
-import extension, { applyTodoSourceSelection as apply, exportTodoSourceSelection as checkout, parseTodoSourceManifest, TodoSourceError, type TodoSourceFile, type TodoSourceManifest, type TodoSourceResult, serializeTodoTxtLine, type PmItem } from "../index.ts";
+import extension, { applyTodoSourceSelection as apply, createTodoEditingSession, exportTodoSourceSelection as checkout, parseTodoSourceManifest, TodoSourceError, type TodoSourceFile, type TodoSourceManifest, type TodoSourceResult, serializeTodoTxtLine, type PmItem } from "../index.ts";
 
 /** All native fields absent from todo.txt must survive every operation exactly. */
 const PRESERVED = ["status", "type", "description", "assignee", "parent", "sprint", "release", "dependencies", "estimate_minutes", "acceptance_criteria", "comments", "notes", "files", "tests", "docs", "created_at", "todos_source_created_at", "todos_source_updated_at"];
@@ -282,13 +283,162 @@ test("schema fuzz rejects dense-array, extreme-number and prototype attacks befo
   assert.deepEqual(await state(f.client, f.ids), before);
 });
 
-test("CLI export, preview, apply and typed refusals reuse the SDK selection contract", async t => {
+/** Give a changed manifest the digest of its content, as a caller could who builds a manifest instead of exporting it. */
+function seal(manifest: TodoSourceManifest): TodoSourceManifest {
+  const { version, sources, session } = manifest;
+  return { ...manifest, digest: createHash("sha256").update(JSON.stringify({ version, sources, session })).digest("hex") };
+}
+
+test("a selection that breaks one rule of the schema is refused with the reason and without a tracker", async () => {
+  const source = (file: unknown, ids: unknown) => ({ sources: [{ file, ids }] });
+  for (const [selection, code, remedy] of [
+    [null, "invalid_input", /explicit selection/], ["text", "invalid_input", /explicit selection/], [[], "invalid_input", /explicit selection/],
+    [Object.assign(new Date(0), source("one.txt", ["row"])), "invalid_input", /explicit selection/],
+    [source("one.txt", ["two words"]), "invalid_input", /explicit selection/], [source("one.txt", [7]), "invalid_input", /explicit selection/],
+    [source("one.txt", ["x".repeat(161)]), "invalid_input", /explicit selection/],
+    [{ sources: [] }, "invalid_input", /explicit selection/], [source("one.txt", []), "invalid_input", /explicit selection/],
+    [{ sources: [{ file: "one.txt", ids: Array.from({ length: 1000 }, (_, index) => `row-${index}`) }, { file: "two.txt", ids: ["one-more"] }] }, "invalid_input", /1\.\.1000 unique rows/],
+    [{ sources: [{ file: "one.txt", ids: ["a"] }, { file: "one.txt", ids: ["b"] }] }, "duplicate_ownership", /every file and row exactly once/],
+  ] as const) await assert.rejects(checkout("unavailable-tracker", selection), { code, remedy }, JSON.stringify(selection)?.slice(0, 80));
+  // An id of the permitted length passes the schema and reaches the tracker, which does not have the row.
+  await assert.rejects(checkout("unavailable-tracker", source("one.txt", ["x".repeat(160)])), { code: "stale_revision" });
+});
+
+test("a manifest with a matching digest is still refused when its rows, its session or its files break the schema", async t => {
+  const f = await fixture(t), { manifest, files } = await checkout(f.pmRoot, f.selection), before = await state(f.client, f.ids);
+  /** Change a copy of the exported manifest and renew its outer digest. */
+  const changed = (change: (copy: TodoSourceManifest) => void) => { const copy = structuredClone(manifest); change(copy); return seal(copy); };
+  /** The receipt must name the reason. */
+  const refuses = async (input: unknown, supplied: unknown, code: string, remedy: RegExp) => {
+    const refused = await apply(f.pmRoot, input, supplied, { author: "selection-test" });
+    assert.equal(refused.ok, false); assert.equal(refused.refusals[0].code, code); assert.match(refused.refusals[0].remedy, remedy); numbers(refused);
+  };
+  assert.deepEqual(changed(() => {}), manifest, "the digest of an unchanged manifest must be the exported one");
+  const long = createTodoEditingSession([{ id: f.ids[0], title: "x".repeat(65537), status: "open" }, { id: f.ids[1], title: "Original row 1", status: "open" }]).session;
+  for (const [broken, code, remedy] of [
+    [changed(copy => { copy.sources[0].rows[0].revision = "0".repeat(63); }), "invalid_input", /unchanged version 1 manifest/],
+    [changed(copy => { copy.session = long; }), "invalid_input", /unchanged version 1 manifest/],
+    [changed(copy => { copy.session.digest = "0".repeat(64); }), "invalid_input", /unchanged version 1 manifest/],
+    [changed(copy => { copy.sources[1].file = "one.txt"; }), "duplicate_ownership", /one manifest entry per source file/],
+    [changed(copy => { copy.sources[1].rows.push(copy.sources[0].rows[0]); }), "duplicate_ownership", /exactly one manifest source/],
+  ] as const) {
+    assert.throws(() => parseTodoSourceManifest(broken), { code, remedy });
+    await refuses(broken, files, code, remedy);
+  }
+  const [first, second] = files, blank = (" ".repeat(65535) + "\n").repeat(64);
+  for (const [supplied, code, remedy] of [
+    [[first, { file: "two.txt", text: 7 }], "invalid_input", /unchanged version 1 manifest/],
+    [[first, { file: "two.txt", text: second.text + "x".repeat(65537) }], "invalid_input", /unchanged version 1 manifest/],
+    [[first], "source_scope", /exactly the selected files/],
+    [[first, { file: "two.txt", text: second.text + blank }], "source_scope", /at most 4 MiB of text in total/],
+  ] as const) {
+    await refuses(manifest, supplied, code, remedy);
+  }
+  assert.deepEqual(await state(f.client, f.ids), before);
+  assert.equal((await apply(f.pmRoot, manifest, files, { author: "selection-test" })).ok, true);
+});
+
+test("a short or differently cased id asks for the complete id and does not report a damaged history", async t => {
+  const f = await fixture(t), short = f.ids[0].replace(/^pm-/, ""), upper = f.ids[0].toUpperCase();
+  for (const id of [short, upper]) {
+    assert.ok(await core.locateItem(f.pmRoot, id, "pm-"), "the SDK itself finds the item by this id");
+    await assert.rejects(checkout(f.pmRoot, { sources: [{ file: "one.txt", ids: [id] }] }), { code: "invalid_input", remedy: "Select canonical complete item ids.", id });
+  }
+  const mixed = await checkout(f.pmRoot, { sources: [{ file: "one.txt", ids: [short, f.ids[1]] }] });
+  assert.deepEqual([mixed.skipped, mixed.refusals.map(refusal => [refusal.code, refusal.id]), mixed.manifest.sources[0].rows.map(row => row.id)], [1, [["invalid_input", short]], [f.ids[1]]]);
+});
+
+test("a history that cannot be read refuses its own row and stays as it is", async t => {
+  const f = await fixture(t), history = join(f.pmRoot, "history", `${f.ids[0]}.jsonl`);
+  writeFileSync(history, "{broken\n");
+  const exported = await checkout(f.pmRoot, f.selection);
+  assert.deepEqual(exported.refusals, [{ code: "invalid_history", remedy: "Inspect this row and its native history with pm health; preserve the unreadable data before retrying.", id: f.ids[0] }]);
+  assert.deepEqual(exported.manifest.session.entries.map(entry => entry.id), [f.ids[1]]);
+  assert.equal(readFileSync(history, "utf8"), "{broken\n");
+});
+
+test("a held selection lease is reported as busy, and the same input works after its release", async t => {
+  const f = await fixture(t), exported = await checkout(f.pmRoot, f.selection), before = await state(f.client, f.ids);
+  const previousWait = process.env.PM_LOCK_WAIT_MS;
+  const restore = () => { if (previousWait === undefined) delete process.env.PM_LOCK_WAIT_MS; else process.env.PM_LOCK_WAIT_MS = previousWait; };
+  t.after(restore);
+  const lease = await core.acquireLockLease(f.pmRoot, "pm-todos-source-selection", 120, "peer-agent");
+  try {
+    process.env.PM_LOCK_WAIT_MS = "1";
+    const refused = await apply(f.pmRoot, exported.manifest, exported.files, { author: "selection-test" });
+    assert.equal(refused.ok, false); assert.equal(refused.refusals[0].code, "busy"); assert.match(refused.refusals[0].remedy, /wait for the peer/); assert.equal(refused.applied, 0);
+    assert.deepEqual(await state(f.client, f.ids), before);
+  } finally { restore(); await lease.release(); }
+  const applied = await apply(f.pmRoot, exported.manifest, exported.files, { author: "selection-test" });
+  assert.deepEqual([applied.ok, applied.applied], [true, 2]);
+});
+
+test("the order of the supplied files does not change the transaction", async t => {
+  const f = await fixture(t), exported = await checkout(f.pmRoot, f.selection), reversed = [...exported.files].reverse();
+  const receipts = [];
+  for (const files of [exported.files, reversed]) receipts.push(await apply(f.pmRoot, exported.manifest, files, { author: "selection-test", dryRun: true }));
+  assert.ok(receipts[0].transaction); assert.deepEqual(receipts[1], receipts[0]);
+  assert.equal((await apply(f.pmRoot, exported.manifest, exported.files, { author: "selection-test" })).applied, 2);
+  const replay = await apply(f.pmRoot, exported.manifest, reversed, { author: "selection-test" });
+  assert.deepEqual([replay.ok, replay.changed, replay.applied], [true, 0, 0]);
+});
+
+/** Paths of a review directory and the registered command, run on the tracker of a fixture. */
+async function commandFixture(t: test.TestContext) {
   const f = await fixture(t), h = await createExtensionTestHarness(extension, { name: "pm-todos", capabilities: ["commands", "schema", "importers", "preflight"] });
   const directory = join(f.root, "edits"), selection = join(f.root, "selection.json"), manifest = join(f.root, "manifest.json");
   mkdirSync(directory); writeFileSync(selection, JSON.stringify(f.selection));
-  writeFileSync(join(directory, "unrelated.txt"), "Unrelated input without a session identity");
   const run = (action: string, options: Record<string, unknown>) => h.runCommand({ command: "todos sources", args: [action], options, pmRoot: f.pmRoot });
   t.after(() => { process.exitCode = 0; });
+  return { ...f, directory, selection, manifest, run };
+}
+
+test("CLI refusals name the reason and the row, set the exit code and leave no files behind", async t => {
+  const f = await commandFixture(t), { directory, manifest, selection } = f, limit = 1024 * 1024;
+  /** The command must fail and give exactly one refusal. */
+  const refused = async (action: string, options: Record<string, unknown>) => {
+    process.exitCode = 0;
+    const { result } = await f.run(action, options) as { result: { ok: boolean; refusals: { code: string; remedy: string; id?: string }[] } };
+    assert.equal(process.exitCode, 1); process.exitCode = 0;
+    assert.equal(result.ok, false); assert.equal(result.refusals.length, 1); assert.equal(JSON.stringify(result).includes(f.root), false);
+    return result.refusals[0];
+  };
+  const bounds = { code: "invalid_input", remedy: "Use regular JSON and todo.txt files within the documented size bounds." };
+  assert.deepEqual(await refused("export", { directory, manifest, selection: directory }), bounds);
+  const file = join(f.root, "other-selection.json"), valid = JSON.stringify(f.selection);
+  writeFileSync(file, valid.padEnd(limit + 1)); assert.deepEqual(await refused("export", { directory, manifest, selection: file }), bounds);
+  const unreadable = { code: "invalid_input", remedy: "Check the selection, unchanged manifest, editing directory and readable regular input files." };
+  assert.deepEqual(await refused("export", { directory, manifest, selection: join(f.root, "absent.json") }), unreadable);
+  writeFileSync(file, "private note"); assert.deepEqual(await refused("export", { directory, manifest, selection: file }), unreadable);
+  assert.deepEqual(await refused("export", { directory, manifest: join(directory, "one.txt"), selection }), { code: "source_scope", remedy: "Use a distinct manifest filename outside the selected source files." });
+  assert.deepEqual(readdirSync(directory), []); assert.equal(fs.existsSync(manifest), false);
+
+  // Another process appends to the selection after its size was checked. The text stays valid JSON.
+  writeFileSync(file, valid);
+  const target = fs.statSync(file), nativeStat = fs.fstatSync;
+  t.mock.method(fs, "fstatSync", ((fd: number) => {
+    const stat = nativeStat(fd);
+    if (stat.ino === target.ino && stat.dev === target.dev) fs.appendFileSync(file, " ".repeat(limit));
+    return stat;
+  }) as typeof nativeStat);
+  syncBuiltinESMExports();
+  try { assert.deepEqual(await refused("export", { directory, manifest, selection: file }), { code: "invalid_input", remedy: "Split the selection to stay within the documented size bounds." }); }
+  finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+  assert.deepEqual(readdirSync(directory), []);
+
+  await f.run("export", { directory, manifest, selection }); assert.equal(process.exitCode, 0);
+  await f.run("apply", { directory, manifest }); assert.equal(process.exitCode, 0);
+  writeFileSync(file, JSON.stringify({ sources: [{ file: "other.txt", ids: [f.ids[0]] }] }));
+  const foreign = await refused("export", { directory, manifest: join(f.root, "other.json"), selection: file });
+  assert.deepEqual([foreign.code, foreign.id], ["foreign_owner", f.ids[0]]);
+  await f.client.update(f.ids[1], { description: "Peer edit" });
+  const before = await state(f.client, f.ids), stale = await refused("apply", { directory, manifest });
+  assert.deepEqual([stale.code, stale.id], ["stale_revision", f.ids[1]]); assert.deepEqual(await state(f.client, f.ids), before);
+});
+
+test("CLI export, preview, apply and typed refusals reuse the SDK selection contract", async t => {
+  const f = await commandFixture(t), { directory, selection, manifest, run } = f;
+  writeFileSync(join(directory, "unrelated.txt"), "Unrelated input without a session identity");
   assert.ok(await run("export", { directory, selection, manifest }));
   const before = await state(f.client, f.ids);
   assert.ok(await run("preview", { directory, manifest })); assert.deepEqual(await state(f.client, f.ids), before);

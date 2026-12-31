@@ -189,13 +189,15 @@ export class TodoSourceWatcher {
   }
   /** Complete one stable cycle within max(1000 ms, 3 * stableMs); in-flight I/O finishes normally. */
   async runOnce(): Promise<TodoWatcherReceipt> {
-    const stableMs = this.config?.stableMs ?? 500;
+    // Without a valid configuration poll() refuses at once, so there is nothing to wait for.
+    if (!this.config) return this.poll();
+    const { stableMs, pollMs } = this.config;
     const deadline = this.clock.now() + Math.max(1000, 3 * stableMs);
     while (this.clock.now() < deadline) {
       const result = await this.poll();
       if (result.state !== "waiting") return result;
       const remaining = deadline - this.clock.now();
-      if (remaining > 0) await this.clock.sleep(Math.max(1, Math.ceil(Math.min(stableMs, this.config?.pollMs ?? 100, remaining))));
+      if (remaining > 0) await this.clock.sleep(Math.max(1, Math.ceil(Math.min(stableMs, pollMs, remaining))));
     }
     return refusal("still_waiting", "The one-shot stability budget expired; stop the source writer and retry, or use --follow to keep observing changes.");
   }
