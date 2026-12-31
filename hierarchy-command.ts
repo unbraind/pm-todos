@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import type { CommandHandlerContext } from "@unbrained/pm-cli/sdk/authoring";
 import { applyTodoHierarchy, exportTodoHierarchy, TodoHierarchyError, type TodoHierarchyRelation } from "./hierarchy.ts";
 import { decodeUtf8, NotUtf8Error } from "./utf8.ts";
+import { resolveTodoCommandAuthor } from "./workspace.ts";
 
 /** Read bounded regular files without blocking on FIFOs or following final symlinks. */
 function read(path: string, limit: number): string {
@@ -39,7 +40,7 @@ export async function runTodoHierarchyCommand(ctx: CommandHandlerContext): Promi
       write(sidecar, JSON.stringify(result.session) + "\n"); write(file, result.text);
       return { ok: true, selected: result.session.rows.length, skipped: result.skipped, refusals: result.refusals, digest: result.session.digest };
     }
-    const result = await applyTodoHierarchy(ctx.pm_root, JSON.parse(read(sidecar, 1024 * 1024)) as unknown, read(file, 1024 * 1024), { author: process.env.PM_AUTHOR ?? "pm-todos", dryRun: action === "preview", ...(ctx.sdk ? { read: () => ctx.sdk!.client.listAllComplete() } : {}) });
+    const result = await applyTodoHierarchy(ctx.pm_root, JSON.parse(read(sidecar, 1024 * 1024)) as unknown, read(file, 1024 * 1024), { author: await resolveTodoCommandAuthor(ctx), dryRun: action === "preview", ...(ctx.sdk ? { read: () => ctx.sdk!.client.listAllComplete() } : {}) });
     if (!result.ok) process.exitCode = 1;
     return result;
   } catch (error) {

@@ -1,0 +1,26 @@
+id: pm-todos-9bwj
+title: Use the invocation and project author for TODO apply history
+description: "Hierarchy, source selection, editing session and recurrence apply should resolve the explicit option, host author, environment, project author default and package fallback in that order. Verify native history in real trackers."
+type: Issue
+status: open
+priority: 2
+tags: []
+created_at: "2026-12-31T12:57:12.377Z"
+updated_at: "2026-12-31T14:10:44.537Z"
+author: codex-sol
+comments[4]{created_at,author,text}:
+  "2026-12-31T13:01:22.091Z",codex-sol,"Behavioral before/revert proof: with the original implementation, the regression suite had 5 passes and 7 failures. All four commands wrote pm-todos to native history with project-agent configured, session apply selected env-agent over both host-agent and option-agent, and a whitespace environment value produced a whitespace author. Empty defaults still used pm-todos."
+  "2026-12-31T13:08:53.864Z",codex-sol,"After centralizing author resolution, all 12 history regressions pass. Each command now writes project-agent when configured and pm-todos without a project default. Session history also verifies option, host and environment precedence and whitespace handling. Full-depth linked suites and quick-depth release gates are in progress."
+  "2026-12-31T13:44:13.409Z",codex-sol,"Full-depth linked run passed all 96 tests in the five author-related files. The npm quick release gate passed 575 tests, six packed-install scenarios, and the production audit with zero findings. Quick LCOV reports 6/6 branch records in the author resolver and 5/5 in recurrence dispatch, accounting for the new branching logic. The Bun quick release gate is running."
+  "2026-12-31T14:10:37.388Z",codex-sol,"Final checks passed. The full-depth linked run passed 96 tests. Both quick-depth release gates passed 575 tests, all six packed-install scenarios, and the production audit with zero findings. Each LCOV report covers all 11 branch records in the author resolver and recurrence dispatch."
+files[5]{path,scope}:
+  hierarchy-command.ts,project
+  index.ts,project
+  source-session-command.ts,project
+  test/apply-author.test.ts,project
+  workspace.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  "npm run build && npm run build:test && node --test --test-concurrency=2 test/apply-author.test.ts test/hierarchy.test.ts test/source-sessions.test.ts test/sessions.test.ts test/recurrence.test.ts",project,codex-sol,"2026-12-31T13:02:09.514Z",local_mutation,docs/readme-walk
+docs[1]{path,scope}:
+  README.md,project
+body: ""

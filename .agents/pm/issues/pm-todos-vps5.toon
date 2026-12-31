@@ -6,15 +6,18 @@ status: open
 priority: 2
 tags: []
 created_at: "2026-12-31T11:20:06.660Z"
-updated_at: "2026-12-31T12:46:56.396Z"
+updated_at: "2026-12-31T14:10:51.112Z"
 author: codex-sol
-comments[6]{created_at,author,text}:
+comments[9]{created_at,author,text}:
   "2026-12-31T11:20:39.614Z",codex-sol,"Started a 300-second published README walk. I will classify each failure, reuse one scratch project and verify the edited text against the published and packed packages."
   "2026-12-31T11:23:31.043Z",codex-sol,"The published walkthrough reports 30 failed commands and stops at the recurrence placeholder. Missing imports leave the tracker empty, so export reports zero and leaves output files untouched. The revised walkthrough creates input first, uses exported files for later commands, and keeps continuous watching as an interactive option."
   "2026-12-31T11:30:37.394Z",codex-sol,"The final README completed all 16 shell blocks with zero failures against pm-todos and pm CLI 2026.12.31. A local packed run confirmed the recurrence creates the October 27 successor, the watcher proposes one changed title, and hierarchy applies one parent change. The listed failures were missing inputs or a placeholder syntax error. Empty exports correctly report zero without writing a file. The UTF-8 notice remains in the README and every linked GitHub guide exists."
   "2026-12-31T11:45:05.057Z",codex-sol,The README inside the locally packed tarball also completed all 16 shell blocks. The full-depth linked run hit its 20-minute command timeout while running recurrence. Retrying at the repository CI quick depth and running both release commands at that same depth with the configured coverage thresholds.
   "2026-12-31T12:14:23.126Z",codex-sol,"The quick-depth linked run passed 124 tests. The npm release gate passed 563 tests with 100% lines, 99.24% branches and 100% functions across 12 configured sources, all six packed-install scenarios, and zero production audit findings. The Bun release gate is running at the same depth."
   "2026-12-31T12:46:51.269Z",codex-sol,"The complete npm and Bun release gates passed at CI quick depth. Each passed 563 tests with no failures, cancellations or skips, 100% lines, 99.24% branches and 100% functions across 12 configured sources, six packed-install scenarios, and zero production audit findings. The exact final README passed the published and local tarball walks with zero failures across all 16 shell blocks. The published baseline is the reproduction for this README change."
+  "2026-12-31T12:57:09.881Z",codex-sol,"Addressing five README review findings with one setup rule: a fresh terminal, cleared PM_PATH and PM_AUTHOR, fail-closed setup, and a fresh directory for repeats."
+  "2026-12-31T13:01:16.852Z",codex-sol,"Ran the exact setup as an unprivileged user in a read-only parent with a sentinel file and appended a write after it. Folder creation failed and the shell exited before the write. With inherited PM_PATH and PM_AUTHOR pointing at a separate initialized fixture, setup and import succeeded in a new directory. A digest and mode snapshot of the demo-parent workspace and foreign tracker matched before and after, excluding only the new demo directory. Its project default was agent-a."
+  "2026-12-31T13:08:47.980Z",codex-sol,The revised text completed all 16 shell blocks with zero failures against the npm package and again from the exact README inside the rebuilt tarball.
 files[1]{path,scope}:
   README.md,project
 tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:

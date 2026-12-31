@@ -1,6 +1,7 @@
 /** Shared native schema context for every direct SDK path in this package. */
 import type * as Core from "@unbrained/pm-cli/sdk";
-import type { ExtensionApi } from "@unbrained/pm-cli/sdk/authoring";
+import { readSettings } from "@unbrained/pm-cli/sdk";
+import type { CommandHandlerContext, ExtensionApi } from "@unbrained/pm-cli/sdk/authoring";
 
 /** One source of truth for fields emitted and registered by pm-todos. */
 export const TODO_ITEM_FIELDS: Parameters<ExtensionApi["registerItemFields"]>[0] = [
@@ -22,6 +23,14 @@ export function todoExtensionFieldNames(core: Pick<TodoWorkspaceSdk, "getActiveE
 /** Activate the target workspace through the supported SDK, isolated from concurrent workspaces. */
 export function withTodoWorkspace<T>(core: Pick<TodoWorkspaceSdk, "runWithActiveExtensions">, pmRoot: string, run: () => Promise<T>): Promise<T> {
   return core.runWithActiveExtensions({ path: pmRoot }, run);
+}
+
+/** Resolve the author for command-driven writes in the target tracker. */
+export async function resolveTodoCommandAuthor(ctx: CommandHandlerContext): Promise<string> {
+  for (const author of [ctx.options.author, ctx.global.author, process.env.PM_AUTHOR]) {
+    if (typeof author === "string" && author.trim()) return author.trim();
+  }
+  return (await readSettings(ctx.pm_root)).author_default.trim() || "pm-todos";
 }
 
 /** Validate the author and optional dry-run switch shared by native editing commands. */

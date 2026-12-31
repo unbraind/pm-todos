@@ -5,6 +5,7 @@ import { DirectoryScopeError, openDirectoryScope } from "./directory-scope.ts";
 import type { CommandHandlerContext } from "@unbrained/pm-cli/sdk/authoring";
 import { applyTodoSourceSelection, exportTodoSourceSelection, parseTodoSourceManifest, TodoSourceError } from "./source-sessions.ts";
 import { NotUtf8Error, readUtf8 } from "./utf8.ts";
+import { resolveTodoCommandAuthor } from "./workspace.ts";
 
 /** Reject nonregular or oversized files without following a final symlink. */
 function read(path: string | number, limit: number): string {
@@ -46,7 +47,7 @@ export async function runTodoSourceCommand(ctx: CommandHandlerContext): Promise<
       }
       const input = parseTodoSourceManifest(JSON.parse(read(manifest, 16 * 1024 * 1024)) as unknown);
       const files = input.sources.map(source => ({ file: source.file, text: read(scope.open(source.file), 4 * 1024 * 1024) }));
-      const author = process.env.PM_AUTHOR ?? "pm-todos";
+      const author = await resolveTodoCommandAuthor(ctx);
       const result = await applyTodoSourceSelection(ctx.pm_root, input, files, { author, dryRun: action === "preview", ...(ctx.sdk ? { commit: options => ctx.sdk!.commitWorkspaceTransaction(options) } : {}) });
       if (!result.ok) process.exitCode = 1;
       return result;
