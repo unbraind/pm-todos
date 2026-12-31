@@ -542,16 +542,23 @@ test("clearing the only blocker deletes the dependency field", async t => {
   assert.equal(Object.hasOwn(document, "blocked_by"), false);
 });
 
-test("hierarchy export refuses an empty readable selection and an existing legacy cycle", async t => {
-  const f = await fixture(t, 2);
-  await assert.rejects(checkout(f.pmRoot, ["missing-row"]), { detail: { code: "invalid_input", remedy: "Select at least one readable native item with a single-line title." } });
+/** Seed preserved legacy relations through core history writes, without command topology validation. */
+async function seedLegacyHierarchy(f: Awaited<ReturnType<typeof fixture>>, parents: readonly (string | null)[], dependencies?: core.ItemDocument["metadata"]["dependencies"][]) {
   const settings = await core.readSettings(f.pmRoot);
   for (const [index, id] of f.ids.entries()) {
     await core.mutateItem({ pmRoot: f.pmRoot, settings, id, op: "update", author: "hierarchy-test", mutate(document) {
-      document.metadata.parent = f.ids[1 - index];
-      return { changedFields: ["parent"] };
+      const parent = parents[index];
+      if (parent) document.metadata.parent = parent;
+      if (dependencies) document.metadata.dependencies = dependencies[index];
+      return { changedFields: dependencies ? ["parent", "dependencies"] : ["parent"] };
     } });
   }
+}
+
+test("hierarchy export refuses an empty readable selection and an existing legacy cycle", async t => {
+  const f = await fixture(t, 2);
+  await assert.rejects(checkout(f.pmRoot, ["missing-row"]), { detail: { code: "invalid_input", remedy: "Select at least one readable native item with a single-line title." } });
+  await seedLegacyHierarchy(f, [f.ids[1], f.ids[0]]);
   await assert.rejects(checkout(f.pmRoot, f.ids), { message: "cycle" });
 });
 
@@ -622,18 +629,11 @@ test("an admissible final hierarchy can still have no validated sequence of writ
   const [a, b, c, d, e] = f.ids;
   const previous = [d, c, null, null, d];
   const dependencies = [[], [{ id: d, kind: "child" }, { id: d, kind: "blocks" }], [{ id: b, kind: "blocked_by" }, { id: e, kind: "parent" }], [], [{ id: a, kind: "related_to" }]];
-  const settings = await core.readSettings(f.pmRoot);
-  for (const [index, id] of f.ids.entries()) {
-    await core.mutateItem({ pmRoot: f.pmRoot, settings, id, op: "update", author: "hierarchy-test", mutate(document) {
-      const parent = previous[index];
-      if (parent) document.metadata.parent = parent;
-      document.metadata.dependencies = dependencies[index];
-      return { changedFields: ["parent", "dependencies"] };
-    } });
-  }
-  const exported = await checkout(f.pmRoot, f.ids), before = await state(f.pmRoot, f.ids);
-  const result = await apply(f.pmRoot, exported.session, markdown(f.ids, [d, null, null, null, c]), { author: "hierarchy-test" });
+  await seedLegacyHierarchy(f, previous, dependencies);
+  const histories = f.ids.map(id => readFileSync(core.getHistoryPath(f.pmRoot, id), "utf8"));
+  const { session } = await checkout(f.pmRoot, f.ids);
+  const result = await apply(f.pmRoot, session, markdown(f.ids, [d, null, null, null, c]), { author: "hierarchy-test" });
   assert.equal(result.applied, 0);
   assert.match(result.refusals[0]?.remedy ?? "", /No fully validated sequence of native item writes/);
-  assert.deepEqual(await state(f.pmRoot, f.ids), before);
+  assert.deepEqual(f.ids.map(id => readFileSync(core.getHistoryPath(f.pmRoot, id), "utf8")), histories);
 });

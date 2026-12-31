@@ -6,7 +6,7 @@ status: in_progress
 priority: 1
 tags: []
 created_at: "2026-07-26T15:23:35.470Z"
-updated_at: "2026-12-31T06:19:57.831Z"
+updated_at: "2026-12-31T06:19:58.827Z"
 assignee: codex-agent
 claim_principal: codex-agent
 author: codex
@@ -19,7 +19,7 @@ expected_result: All maintained TypeScript source is behaviorally exercised and 
 actual_result: "Current measured configured baseline on 2026-08-21 after secure host-owned CLI resolution is 68.69 percent lines, 86.84 percent branches, and 75.86 percent functions for index.ts. The integration and packed acceptances run separately and remain mandatory in release:check; CI now invokes that complete release gate. The configured gate measures only index.ts; scripts/coverage-gate.ts, scripts/docstring-gate.ts, scripts/update-release-version.ts, scripts/accept-packed.ts, scripts/accept-canonical-reader.ts, and scripts/prepare-merge-driver.mjs are executable tooling outside coverage. The repository has no ESLint, jscpd, Semgrep, Trivy, or Codecov configuration. No actual TypeScript any annotations were found by the scoped syntax scan. This item remains an independent merge/publication blocker."
 component: testing
 customer_impact: "Untested command, importer, exporter, and failure branches can regress without blocking a release."
-comments[9]{created_at,author,text}:
+comments[10]{created_at,author,text}:
   "2026-12-31T05:57:41.807Z",codex-agent,Second raw-coverage pass after PR 313. This change targets the 101 reported package-source ranges and leaves the 28 script ranges for a follow-up. Preserve public behavior and verify reachable guards with behavioral mutations.
   "2026-12-31T05:59:19.533Z",codex-agent,"Sessions: plan rejects duplicate or unknown ids before producing a patch, and the same parser already validated normalization input. Removed the redundant fallbacks. Old and new key comparators agreed on 1000 randomized objects. Removing the unmarked-row guard threw on unmarked text; dropping fallback preservation failed the invalid-date assertion. Restored test passes; full session file passes 17 tests."
   "2026-12-31T06:00:38.863Z",codex-agent,"Directory scope: seven tests pass. Dropping the required-open-flags guard or descriptor identity guard caused a missing refusal; replacing the alternate descriptor view changed the returned path. Restored all three lines."
@@ -29,6 +29,7 @@ comments[9]{created_at,author,text}:
   "2026-12-31T06:18:23.815Z",codex-agent,Hierarchy transport now reads at most one byte past the permitted limit after fstat. The old path could allocate an entire file that grew in that window. Removed each size check and increased the read cap individually; all three mutations failed the assertions. Strict UTF-8 decoding and the original refusal text are shared and preserved.
   "2026-12-31T06:18:28.799Z",codex-agent,"Recurrence receipts now derive revision, ownership and schedule from one verified history read. Reverting recurrence to independent reads failed the interrupted-history preview test. Individual mutations failed for bare and body-unset birth receipts, missing raw schedule and date facts, source integrity, an expected missing successor, deletion and schedule change after publication, changed open status, an edited title, and native create refusal. The prior 18-test file passed before the single-read refactor; the new focused tests pass and the final full gate will cover the revised implementation."
   "2026-12-31T06:19:57.830Z",codex-agent,"Index: removed unused section filtering, redundant fidelity priority and export defaults, and fallbacks already guaranteed by parser and serializer control flow. Prototype-named statuses now receive the same rank as other custom statuses. The ordinary results matched the base version on 500 randomized cohorts. Guard removal exposed differences in format/sort/priority/limit usage, marker precedence, incomplete rows, todojson indexing and order, JSONL diagnostics, glob depth and read handling, local SDK dispatch, heading tags, and session cleanup and exit status. Failure reasons are preserved by one formatter with a thrown-string regression."
+  "2026-12-31T06:19:58.827Z",codex-agent,"Kept test fixtures shared so the duplication gate remains at zero. Typecheck, test typecheck, lint, duplication and docstring gates passed. The tracked source excludes generated dist; coverage rebuilds the packed output."
 notes[1]{created_at,author,text}:
   "2026-08-21T09:16:39.479Z",codex,Ninth-tranche quality audit separates a passing configured ratchet from the mandatory all-source 100/100/100/100 claim. The latter is not met and must not be implied by CI green status.
 files[19]:

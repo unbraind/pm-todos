@@ -178,12 +178,12 @@ test("descriptor scope refuses unavailable flags and a different directory", t =
     assert.throws(() => directoryDescriptorPath(fd), DirectoryScopeError);
   } finally { t.mock.restoreAll(); syncBuiltinESMExports(); fs.closeSync(fd); fs.rmSync(f.root, { recursive: true, force: true }); }
 
-  execFileSync(process.execPath, ["--input-type=module", "-e", `
-    import assert from 'node:assert/strict';
-    import { constants, openSync, closeSync } from 'node:fs';
+  const source = new URL("../directory-scope.ts", import.meta.url).href;
+  const preload = `
+    import { constants } from 'node:fs';
     import { registerHooks } from 'node:module';
-    const source = ${JSON.stringify(new URL("../directory-scope.ts", import.meta.url).href)};
-    const hook = registerHooks({
+    const source = ${JSON.stringify(source)};
+    registerHooks({
       resolve(specifier, context, next) {
         if (specifier === 'node:fs' && context.parentURL?.startsWith(source + '?')) {
           const flag = new URL(context.parentURL).search.slice(1);
@@ -194,13 +194,17 @@ test("descriptor scope refuses unavailable flags and a different directory", t =
         return next(specifier, context);
       },
     });
+  `;
+  execFileSync(process.execPath, ["--import", "data:text/javascript," + encodeURIComponent(preload), "--input-type=module", "-e", `
+    import assert from 'node:assert/strict';
+    import { openSync, closeSync } from 'node:fs';
+    import * as noDirectory from ${JSON.stringify(source + "?O_DIRECTORY")};
+    import * as noFollow from ${JSON.stringify(source + "?O_NOFOLLOW")};
     const fd = openSync('.');
     try {
-      for (const flag of ['O_DIRECTORY', 'O_NOFOLLOW']) {
-        const { directoryDescriptorPath, DirectoryScopeError } = await import(source + '?' + flag);
-        assert.throws(() => directoryDescriptorPath(fd), DirectoryScopeError, flag);
-      }
-    } finally { closeSync(fd); hook.deregister(); }
+      assert.throws(() => noDirectory.directoryDescriptorPath(fd), noDirectory.DirectoryScopeError);
+      assert.throws(() => noFollow.directoryDescriptorPath(fd), noFollow.DirectoryScopeError);
+    } finally { closeSync(fd); }
   `]);
 });
 
