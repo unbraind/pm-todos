@@ -614,10 +614,11 @@ reason. This watcher proposes edits to known identities; create new items with
 
 ```sh
 pm todos session export --file review.txt --session baseline.json
-# Simulate an edit to the demo list, keeping the session marker.
 node -e 'const fs = require("node:fs"); fs.writeFileSync("review.txt", fs.readFileSync("review.txt", "utf8").replace("Review release notes", "Proofread release notes"))'
 pm todos watch --file review.txt --session baseline.json --spool proposals --json
 ```
+
+The middle command edits the demo list while keeping the session marker.
 
 To propose edits, change `review.txt` while keeping the trailing `pm-session` identities, then rerun the watch command.
 Add `--follow` to watch continuously and press Ctrl-C to stop.
