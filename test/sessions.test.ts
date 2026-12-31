@@ -14,6 +14,8 @@ import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
 import { packExtension } from "./packed-fixture.ts";
 import extension, { createTodoEditingSession, reconcileTodoEditingSession, exportTodoEditingSession, applyTodoEditingSession, serializeTodoTxtLine, type PmItem } from "../index.ts";
 
+import { normalizeTodoEditingText } from "../sessions.ts";
+
 const item: PmItem = { id: "task-one", title: "Original", status: "open", priority: 2, tags: ["project"] };
 
 /** Give child imports a separate budget, then bound parsing in a killable child. */
@@ -457,4 +459,56 @@ test("partial sidecar and text write failures remove only newly created outputs"
     assert.match(readFileSync(file, "utf8"), /Partial export fixture/);
     assert.equal(JSON.parse(readFileSync(sidecar, "utf8")).entries.length, 1);
   } finally { t.mock.restoreAll(); syncBuiltinESMExports(); rmSync(root, { recursive: true, force: true }); }
+});
+
+
+/** Start the public editor command on a fresh non-git SDK tracker. */
+async function editorCommandFixture(t: test.TestContext) {
+  const root = mkdtempSync(join(tmpdir(), "todos-editor-command-")), pmRoot = join(root, "tracker");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  await seedEditingSession(root, pmRoot);
+  const harness = await createExtensionTestHarness(extension, { name: "pm-todos", capabilities: ["commands", "schema", "importers", "preflight"] });
+  return { harness, pmRoot, file: join(root, "todo.txt"), session: join(root, "session.json") };
+}
+
+test("failed export preserves its write error if cleanup also fails", async t => {
+  const { harness, pmRoot, file, session } = await editorCommandFixture(t);
+  try {
+    const nativeWrite = fs.writeFileSync, nativeUnlink = fs.unlinkSync;
+    t.mock.method(fs, "writeFileSync", (...args: Parameters<typeof nativeWrite>) => {
+      if (typeof args[0] === "number") throw new Error("Session output write failed");
+      return nativeWrite(...args);
+    });
+    t.mock.method(fs, "unlinkSync", ((path: Parameters<typeof nativeUnlink>[0]) => {
+      if (path === session) throw new Error("Session output cleanup failed");
+      return nativeUnlink(path);
+    }) as typeof nativeUnlink);
+    syncBuiltinESMExports();
+    const result = await harness.runCommand({ command: "todos session", args: ["export"], options: { file, session }, pmRoot });
+    assert.equal(result.handled, false);
+    assert.equal(result.errorMessage, "Session output write failed");
+    assert.equal(existsSync(file), false);
+    assert.equal(existsSync(session), true);
+  } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+});
+
+test("session preview reports invalid edited rows and exits nonzero", async t => {
+  const { harness, pmRoot, file, session } = await editorCommandFixture(t);
+  const exitCode = process.exitCode;
+  try {
+    await harness.runCommand({ command: "todos session", args: ["export"], options: { file, session }, pmRoot });
+    writeFileSync(file, "Task without a marker");
+    const { result } = await harness.runCommand({ command: "todos session", args: ["preview"], options: { file, session }, pmRoot });
+    assert.equal((result as { refusals: { code: string }[] }).refusals[0].code, "invalid_line");
+    assert.equal(process.exitCode, 1);
+  } finally { process.exitCode = exitCode; }
+});
+
+
+test("editor normalization preserves invalid rows for reconciliation to explain", () => {
+  const unmarked = "A task  without a marker  ";
+  const badDate = "A task due:2026-02-30 pm-session:task-one";
+  assert.equal(normalizeTodoEditingText(unmarked), unmarked + "\n");
+  assert.equal(normalizeTodoEditingText(badDate), badDate + "\n");
+  assert.equal(normalizeTodoEditingText("Original  task pm-session:task-one  "), "Original task pm-session:task-one\n");
 });

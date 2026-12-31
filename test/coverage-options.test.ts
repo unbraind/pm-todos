@@ -1,16 +1,19 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import fs, { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
 import {
+  buildExistingTodoIndex,
   buildTodoContextSnapshot,
   buildTodojsonImportDescription,
   extractTodojsonSourceId,
   groupItems,
   parseFilterExpression,
   parseJsonl,
+  parseMarkdownTodos,
   parsePiTodoDetails,
   preflightValidateImportFiles,
   renderDefaultMarkdown,
@@ -143,4 +146,86 @@ test("parsePiTodoDetails rejects malformed payloads", () => {
   assert.throws(() => parsePiTodoDetails("not json"), /Invalid todojson/);
   assert.throws(() => parsePiTodoDetails(JSON.stringify({ action: "list", todos: "bad" })), /todos array/);
   assert.throws(() => parsePiTodoDetails(JSON.stringify({ action: "list", todos: [{ id: 1, text: 2, done: false }] })), /invalid text/);
+});
+
+test("context sorts by deadline before title and counts unknown statuses after known ones", () => {
+  const deadlines = [
+    { id: "late", title: "First alphabetically", status: "open", deadline: "2026-06-02" },
+    { id: "early", title: "Last alphabetically", status: "open", deadline: "2026-06-01" },
+  ];
+  assert.deepEqual(sortItemsForContext(deadlines).map(item => item.id), ["early", "late"]);
+  const items = [
+    { id: "unknown-constructor", title: "Constructor", status: "constructor" },
+    { id: "unknown-zeta", title: "Zeta", status: "zeta" },
+    ...deadlines,
+    { id: "unknown-alpha", title: "Alpha", status: "alpha" },
+  ];
+  for (const order of [items, [...items].reverse()]) {
+    const snapshot = buildTodoContextSnapshot(order, { limit: 5, nowIso: "2026-06-01T00:00:00Z" });
+    assert.deepEqual(snapshot.focus.map(row => row.id), ["early", "late", "unknown-alpha", "unknown-constructor", "unknown-zeta"]);
+    assert.deepEqual(Object.keys(snapshot.counts.byStatus), ["open", "alpha", "constructor", "zeta"]);
+  }
+});
+
+test("bang markers set priority only without a numeric marker", () => {
+  const rows = parseMarkdownTodos("- [ ] Task !!\n- [ ] (p3) Priority wins !!!\n");
+  assert.deepEqual(rows.map(({ text, priority }) => [text, priority]), [["Task", 1], ["Priority wins !!!", 3]]);
+});
+
+test("todojson errors identify the offending shape or field", () => {
+  for (const [data, reason] of [
+    [42, /expected a TodoDetails object/],
+    [[null], /item at index 0 is not an object/],
+    [[{ id: 1.5, text: "Task", done: false }], /item at index 0 has invalid id/],
+    [[{ id: 1, text: "Task", done: "false" }], /item at index 0 has invalid done/],
+  ] as const) {
+    assert.throws(() => parsePiTodoDetails(JSON.stringify(data)), reason);
+  }
+});
+
+test("todojson assigns valid dates first and breaks equal ids by title", () => {
+  const rows = [
+    { id: "shared", title: "Zulu", status: "open", created_at: "invalid date" },
+    { id: "shared", title: "Alpha", status: "open" },
+    { id: "dated", title: "Dated", status: "open", created_at: "2026-06-01" },
+  ];
+  assert.deepEqual(parsePiTodoDetails(serializePiTodoDetails(rows)).todos.map(row => [row.id, row.text]), [[1, "Dated"], [2, "Alpha"], [3, "Zulu"]]);
+  assert.deepEqual(parsePiTodoDetails(serializePiTodoDetails(rows.slice(0, 2))).todos.map(row => row.text), ["Alpha", "Zulu"]);
+  const dated = { ...rows[2], id: "z-dated" };
+  const invalid = { ...rows[0], id: "a-invalid" };
+  assert.deepEqual(parsePiTodoDetails(serializePiTodoDetails([dated, invalid])).todos.map(row => row.text), ["Dated", "Zulu"]);
+});
+
+test("validation reports malformed JSON Lines leaves and skips blank todo.txt lines", () => {
+  const json = validateTodoFile('false\n{"title":"Task","deadline":"2026-99-99"}\n', "jsonl");
+  assert.equal(json.taskCount, 1);
+  assert.deepEqual(json.issues.map(({ line, message }) => [line, message]), [
+    [1, "Line is not a JSON object"], [2, "Invalid deadline '2026-99-99' (expected YYYY-MM-DD)"],
+  ]);
+  assert.deepEqual(validateTodoFile("  \n(A) A task\n", "todotxt"), { taskCount: 1, issues: [] });
+});
+
+test("grouping places an unassigned bucket last and upsert excludes incomplete identities", () => {
+  const items = [
+    { id: "first", title: "First", status: "open", sprint: "S2" },
+    { id: "", title: "Unassigned", status: "open" },
+    { id: "last", title: "Last", status: "open", sprint: "S1" },
+  ];
+  assert.deepEqual(groupItems(items, "sprint").map(group => group.heading), ["S1", "S2", "(unassigned)"]);
+  const index = buildExistingTodoIndex(items);
+  assert.deepEqual([...index.byId.keys()], ["first", "last"]);
+  assert.deepEqual([...index.bySig.values()].flat().map(row => row.pmId), ["first", "last"]);
+});
+
+test("file preflight retains the reason when a read throws a string", t => {
+  const root = mkdtempSync(join(tmpdir(), "todos-foreign-read-")), file = join(root, "tasks.md");
+  const nativeRead = fs.readFileSync;
+  writeFileSync(file, "- [ ] Task\n");
+  t.mock.method(fs, "readFileSync", ((...args: Parameters<typeof nativeRead>) => {
+    if (args[0] === file) throw "Synthetic read failure";
+    return nativeRead(...args);
+  }) as typeof nativeRead);
+  syncBuiltinESMExports();
+  try { assert.throws(() => preflightValidateImportFiles([file], "markdown"), /: Synthetic read failure$/); }
+  finally { t.mock.restoreAll(); syncBuiltinESMExports(); rmSync(root, { recursive: true, force: true }); }
 });

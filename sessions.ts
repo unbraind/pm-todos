@@ -42,15 +42,21 @@ export interface TodoSessionPatch { id: string; values: Record<string, unknown> 
 function digest(value: unknown): string {
   const canonical = (input: unknown): unknown => {
     if (Array.isArray(input)) return input.map(canonical);
-    if (input !== null && typeof input === "object") return Object.fromEntries(Object.entries(input).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([key, val]) => [key, canonical(val)]));
+    // Object.entries enumerates each key once.
+    if (input !== null && typeof input === "object") return Object.fromEntries(Object.entries(input).sort(([a], [b]) => a < b ? -1 : 1).map(([key, val]) => [key, canonical(val)]));
     return input ?? null;
   };
   return createHash("sha256").update(JSON.stringify(canonical(value))).digest("hex");
 }
-/** Compare the effective state, while retaining exact underlying field digests. */
-function projected(line: string): Record<string, unknown> {
+/** Parse and validate a line before using it as a session projection. */
+function parseSessionTodo(line: string): NonNullable<ReturnType<typeof parseTodoTxtLine>> {
   const parsed = parseTodoTxtLine(line);
   if (!parsed || !parsed.text || [parsed.due, parsed.creationDate, parsed.completionDate].some(date => date !== undefined && (!/^\d{4}-\d{2}-\d{2}$/.test(date) || new Date(date).toISOString().slice(0, 10) !== date))) throw new Error("invalid todo.txt line");
+  return parsed;
+}
+/** Compare the effective state, while retaining exact underlying field digests. */
+function projected(line: string): Record<string, unknown> {
+  const parsed = parseSessionTodo(line);
   const item = todoTxtItemToPm(parsed, "", "fidelity");
   return { title: item.title, priority: item.priority, tags: [...new Set((item.tags ?? []).map(tag => tag.toLowerCase()))].sort(), deadline: item.deadline, todos_creation_date: item.creationDate, todos_completion_date: item.completionDate, todos_kv: item.kv, status: parsed.done };
 }
@@ -152,11 +158,10 @@ export function normalizeTodoEditingText(text: string): string {
   return text.split(/\r?\n/).filter(line => line.trim()).map(raw => {
     const row = sessionLine(raw);
     if (!row) return raw;
+    const { line, id } = row;
     try {
-      projected(row.line);
-      const item = parseTodoTxtLine(row.line);
-      if (!item) return raw;
-      return `${serializeTodoTxtLine(todoTxtItemToPm(item, row.id, "fidelity"), "fidelity")} pm-session:${row.id}`;
+      const item = parseSessionTodo(line);
+      return `${serializeTodoTxtLine(todoTxtItemToPm(item, id, "fidelity"), "fidelity")} pm-session:${id}`;
     } catch { return raw; }
   }).join("\n") + "\n";
 }
@@ -175,12 +180,11 @@ export async function applyTodoEditingSession(pmRoot: string, session: unknown, 
     if (!preview.result.ok || options.dryRun || !preview.patches.length) return preview.result;
     const settings = await readSettings(pmRoot);
     const baselines = new Map((session as TodoEditingSession).entries.map(entry => [entry.id, entry]));
-    const linesById = new Map<string, string[]>();
+    const linesById = new Map<string, string>();
     for (const raw of text.split(/\r?\n/)) {
       const id = sessionLine(raw)?.id;
       if (!id) continue;
-      const lines = linesById.get(id);
-      if (lines) lines.push(raw); else linesById.set(id, [raw]);
+      linesById.set(id, raw);
     }
     for (const patch of preview.patches) {
       try {
@@ -191,8 +195,9 @@ export async function applyTodoEditingSession(pmRoot: string, session: unknown, 
           if (!history.length || !verifyHistoryEntries(history, document).ok) throw new Error("Session history integrity verification failed");
           // Compare against the original baseline while holding the same item lock
           // used by ordinary core writers. Independent fields survive this merge.
-          const row = baselines.get(patch.id);
-          const locked = plan(row ? { version: 1, entries: [row], digest: digest([row]) } : null, (linesById.get(patch.id) ?? []).join("\n"), [document.metadata as PmItem]);
+          // plan checks each patch id against one parsed line and a baseline before emitting it.
+          const row = baselines.get(patch.id)!;
+          const locked = plan({ version: 1, entries: [row], digest: digest([row]) }, linesById.get(patch.id)!, [document.metadata as PmItem]);
           if (!locked.result.ok) throw Object.assign(new Error("Session conflict"), { refusals: locked.result.refusals });
           const values = locked.patches[0]?.values ?? {};
           for (const [field, value] of Object.entries(values)) {

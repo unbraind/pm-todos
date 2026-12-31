@@ -20,7 +20,8 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import fs, { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import test, { before, beforeEach } from "node:test";
 
@@ -763,4 +764,73 @@ test("preflight override covers omitted decisions, file option, and cwd glob", a
     pm_root: tracker, decision: {} as typeof preflightDecision,
   });
   assert.equal(fromCwd.overridden, true);
+});
+
+test("TODO commands preserve option usage errors and render priority aliases", async () => {
+  const file = tempFile("gap-option.md", "- [ ] (p1) Priority fixture\n");
+  const invalid = "invalid-choice";
+  await assert.rejects(harness.runImporter({ importer: "todos", args: [file], options: { format: invalid }, pmRoot: tracker }), { exitCode: 2, message: /Unknown --format.*markdown\|todotxt\|todojson/ });
+  await assert.rejects(harness.runExporter({ exporter: "todos", options: { format: invalid }, pmRoot: tracker }), { exitCode: 2, message: /Unknown --format.*markdown\|todotxt\|tasklist/ });
+  await assert.rejects(harness.runCommand({ command: "todos context", options: { sort: invalid }, pmRoot: tracker }), { exitCode: 2, message: /Unknown --sort/ });
+  await assert.rejects(harness.runCommand({ command: "todos context", options: { limit: "201" }, pmRoot: tracker }), { exitCode: 2, message: /Invalid --limit '201' \(expected 1-200\)/ });
+  await assert.rejects(harness.runExporter({ exporter: "todos", options: { "priority-map": invalid }, pmRoot: tracker }), { exitCode: 2, message: /Unknown --priority-map/ });
+  assertImportedRows(await harness.runImporter({ importer: "todos", args: [file], pmRoot: tracker }), 1);
+  for (const [mapping, token] of [["numbers", "(p1)"], ["letters", "(B)"], ["alpha", "(B)"], ["a", "(B)"]]) {
+    const { result } = await harness.runExporter({ exporter: "todos", options: { metadata: true, "priority-map": mapping }, pmRoot: tracker });
+    assert.ok((result as { markdown: string }).markdown.includes(token), mapping);
+  }
+});
+
+test("registered context handler can use the real local SDK without a host client", async () => {
+  const file = tempFile("local-context.md", "- [ ] Local SDK context\n");
+  assertImportedRows(await harness.runImporter({ importer: "todos", args: [file], pmRoot: tracker }), 1);
+  const handler = harness.activation.commands.handlers.find(entry => entry.command === "todos context");
+  assert.ok(handler);
+  const result = await handler.run({ command: "todos context", pm_root: tracker, args: [], options: {}, global: {} }) as { totalMatched: number; focus: { title: string }[] };
+  assert.equal(result.totalMatched, 1);
+  assert.deepEqual(result.focus.map(row => row.title), ["Local SDK context"]);
+});
+
+test("glob imports skip inaccessible and dangling entries and limit recursion depth", async t => {
+  const folder = join(root, "gap-glob");
+  const unreadable = join(folder, "denied");
+  const deep = join(folder, ...Array.from({ length: 13 }, () => "deep"));
+  mkdirSync(unreadable, { recursive: true });
+  mkdirSync(deep, { recursive: true });
+  tempFile("gap-glob/todo1.fixture", "- [ ] Direct match\n");
+  tempFile("gap-glob/deep/todo2.fixture", "- [ ] Nested match\n");
+  tempFile("gap-glob/deep/todo33.fixture", "- [ ] Two characters\n");
+  writeFileSync(join(deep, "todo3.fixture"), "- [ ] Too deep\n");
+  writeFileSync(join(unreadable, "todo4.fixture"), "- [ ] Unreadable\n");
+  symlinkSync(join(folder, "missing"), join(folder, "todo5.fixture"));
+  const native = fs.readdirSync;
+  t.mock.method(fs, "readdirSync", ((...args: Parameters<typeof native>) => {
+    if (args[0] === unreadable) throw Object.assign(new Error("Cannot list directory"), { code: "EACCES" });
+    return native(...args);
+  }) as typeof native);
+  syncBuiltinESMExports();
+  try {
+    const outcome = await harness.runImporter({ importer: "todos", options: { glob: "gap-glob/**/todo?.fixture" }, pmRoot: tracker });
+    assert.equal(outcome.handled, true, outcome.errorMessage);
+    assertImportedRows(outcome, 2);
+    assert.deepEqual(listItems().map(item => item.title).sort(), ["Direct match", "Nested match"]);
+  } finally { t.mock.restoreAll(); syncBuiltinESMExports(); rmSync(folder, { recursive: true, force: true }); }
+});
+
+test("fidelity imports clear an old priority and preserve author-added section tags", async () => {
+  const file = tempFile("gap-priority.txt", "(A) Fidelity priority\n");
+  const options = { format: "todotxt", "todotxt-mapping": "fidelity", upsert: true };
+  await harness.runImporter({ importer: "todos", args: [file], options, pmRoot: tracker });
+  assert.equal(listItems()[0]?.priority, 0);
+  writeFileSync(file, "Fidelity priority\n");
+  assertImportedRows(await harness.runImporter({ importer: "todos", args: [file], options, pmRoot: tracker }), 1);
+  assert.equal(listItems()[0]?.priority, 2);
+  const sections = tempFile("gap-section.md", "<!-- Exported from pm-cli -->\n\n## Open\n- [ ] Existing heading\n\n## Inbox\n- [ ] User heading\n");
+  const imported = await harness.runImporter({ importer: "todos", args: [sections], pmRoot: tracker });
+  assertImportedRows(imported, 2);
+  const items = listItems();
+  assert.ok(items.find(item => item.title === "User heading")?.tags?.includes("inbox"));
+  const existing = items.find(item => item.title === "Existing heading");
+  assert.ok(existing);
+  assert.equal(existing.tags?.includes("open") ?? false, false);
 });

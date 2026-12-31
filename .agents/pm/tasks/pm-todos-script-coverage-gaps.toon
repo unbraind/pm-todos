@@ -1,0 +1,11 @@
+id: pm-todos-script-coverage-gaps
+title: Cover package script branches missed by merged coverage
+description: Exercise or remove the 28 reported unexecuted ranges in package scripts. This tranche was kept out of the package-source coverage review. Reproduce with the raw child-process measurement before editing and prove every retained guard with a behavioral mutation.
+type: Task
+status: open
+priority: 2
+tags[1]: coverage
+created_at: "2026-12-31T06:20:00.030Z"
+updated_at: "2026-12-31T06:20:00.030Z"
+author: codex-agent
+body: ""

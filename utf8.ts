@@ -16,7 +16,11 @@ export class NotUtf8Error extends Error {
  * empty list. Such a file always has NUL characters, and a text file has none, so any of them is refused.
  */
 export function readUtf8(file: string | number): string {
-  const bytes = readFileSync(file);
+  return decodeUtf8(readFileSync(file));
+}
+
+/** Decode bytes without replacing malformed characters or admitting NULs. */
+export function decodeUtf8(bytes: Uint8Array): string {
   if (bytes.includes(0)) throw new NotUtf8Error();
   try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
   catch { throw new NotUtf8Error(); }

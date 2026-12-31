@@ -3,6 +3,7 @@ import { testDepth, testTime } from "./support/depth.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import fsPromises from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import test from "node:test";
@@ -726,4 +727,133 @@ test("stored source scheduling tokens are foreign when edited independently of n
     assert.equal((await f.client.get(first.nextId!)).item.todos_todotxt, line);
     assert.equal((await f.client.get(first.nextId!)).item.deadline, "2026-10-27T00:00:00.000Z");
   }
+});
+
+test("legacy recurrence births retain omitted schedule metadata in their receipts", async t => {
+  const f = await fixture(t);
+  for (const [label, suffix, body] of [
+    ["bare", "", ""], ["empty-body", " | explicit_unset=body", ""], ["kept-body", " | explicit_unset=body", "Original body"],
+  ]) {
+    const id = await f.source("legacy-" + label);
+    const plan = await previewTodoOccurrence(f.pmRoot, { id, dialect });
+    assert.ok(plan.nextId && plan.series && plan.occurrence);
+    await f.client.create({
+      id: plan.nextId, type: "Task", title: "Weekly", deadline: "2026-10-27", body,
+      message: "pm-todos recurring occurrence v1" + suffix,
+      field: ["todos_kv=" + JSON.stringify({ rec: "+1w", pmseries: plan.series, pmoccurrence: plan.occurrence, pmprevious: id })],
+    });
+    const recorded = (await readHistoryEntries(getHistoryPath(f.pmRoot, plan.nextId), plan.nextId))[0];
+    assert.equal(recorded.message, "pm-todos recurring occurrence v1" + suffix);
+    const result = await previewTodoOccurrence(f.pmRoot, { id, dialect });
+    if (body) assert.equal(result.code, "foreign_target");
+    else {
+      assert.equal(result.action, "reschedule", JSON.stringify(result));
+      assert.deepEqual([result.originalDue, result.anchor], [undefined, undefined]);
+      assert.deepEqual([result.stored?.originalDue, result.stored?.anchor], [null, null]);
+    }
+  }
+});
+
+test("recurrence reports invalid source history and refuses a missing expected successor", async t => {
+  const f = await fixture(t), id = await f.source("missing-successor");
+  const input = { id, dialect };
+  const plan = await previewTodoOccurrence(f.pmRoot, input);
+  const missing = await applyTodoOccurrence(f.pmRoot, { ...input, expectedRevision: plan.revision, expectedTargetRevision: "a".repeat(64) }, { author: "test-agent" });
+  assert.equal(missing.code, "target_deleted");
+  assert.equal(missing.created, 0);
+  assert.equal((await previewTodoOccurrence(f.pmRoot, input)).targetExists, false);
+  writeFileSync(getHistoryPath(f.pmRoot, id), "");
+  const invalid = await previewTodoOccurrence(f.pmRoot, input);
+  assert.equal(invalid.code, "invalid_history");
+  assert.equal(invalid.remedy, "Inspect pm health and preserve history; obtain a valid SDK history chain before previewing again.");
+});
+
+test("recurrence detects successors deleted or rescheduled after publication", async t => {
+  const f = await fixture(t);
+  for (const race of ["delete", "reschedule"] as const) {
+    const id = await f.source("publication-" + race), input = { id, dialect };
+    const plan = await previewTodoOccurrence(f.pmRoot, input);
+    assert.ok(plan.nextId);
+    const target = plan.nextId;
+    const result = await applyTodoOccurrence(f.pmRoot, { ...input, expectedRevision: plan.revision }, {
+      author: "test-agent", async onTransition(step) {
+        if (step !== "before_release") return;
+        if (race === "delete") await f.client.delete(target, { reason: "Peer removed the new successor" });
+        else await f.client.update(target, { deadline: "2026-12-01", message: "pm-todos reschedule occurrence v1" });
+      },
+    });
+    assert.equal(result.ok, false, JSON.stringify(result));
+    assert.equal(result.code, race === "delete" ? "target_deleted" : "target_conflict");
+    if (race === "reschedule") assert.equal(result.nextDue, "2026-12-01");
+  }
+});
+
+test("rescheduling refuses a successor title that no longer fits its todo.txt line", async t => {
+  const f = await fixture(t), id = await f.source("edited-title"), input = { id, dialect };
+  const first = await previewTodoOccurrence(f.pmRoot, input);
+  await applyTodoOccurrence(f.pmRoot, { ...input, expectedRevision: first.revision }, { author: "test-agent" });
+  assert.ok(first.nextId);
+  await f.client.update(first.nextId, { title: "Edited\nmultiline title" });
+  await f.client.update(id, { field: ['todos_kv={"rec":"+2w"}', "todos_todotxt=x Weekly rec:+2w due:2026-10-20"] });
+  const plan = await previewTodoOccurrence(f.pmRoot, input);
+  assert.equal(plan.action, "reschedule");
+  const before = (await f.client.get(first.nextId)).item;
+  const result = await applyTodoOccurrence(f.pmRoot, { ...input, expectedRevision: plan.revision, expectedTargetRevision: plan.targetRevision }, { author: "test-agent" });
+  assert.equal(result.code, "invalid_source");
+  assert.deepEqual((await f.client.get(first.nextId)).item, before);
+});
+
+test("rescheduling preserves a successor when the configured open status changes", async t => {
+  const f = await fixture(t), id = await f.source("configured-open"), input = { id, dialect };
+  const first = await previewTodoOccurrence(f.pmRoot, input);
+  assert.ok(first.nextId);
+  assert.equal((await applyTodoOccurrence(f.pmRoot, { ...input, expectedRevision: first.revision }, { author: "test-agent" })).action, "created");
+  await f.client.schemaAddStatus("ready", { role: ["active"] });
+  const workflowFile = join(f.pmRoot, "schema", "workflows.json");
+  const workflow = JSON.parse(readFileSync(workflowFile, "utf8")) as { workflow: { open_status: string } };
+  workflow.workflow.open_status = "ready";
+  writeFileSync(workflowFile, JSON.stringify(workflow));
+  const plan = await previewTodoOccurrence(f.pmRoot, input);
+  assert.equal(plan.action, "reschedule", JSON.stringify(plan));
+  assert.equal(plan.intended?.status, "ready");
+  const result = await applyTodoOccurrence(f.pmRoot, { ...input, expectedRevision: plan.revision, expectedTargetRevision: plan.targetRevision }, { author: "test-agent" });
+  assert.equal(result.code, "foreign_schedule");
+  assert.match(result.remedy ?? "", /configured open status differs/);
+  assert.equal((await f.client.get(first.nextId)).item.status, "open");
+});
+
+test("recurrence reports native create refusal when no successor was written", async t => {
+  const f = await fixture(t), id = await f.source("native-refusal"), input = { id, dialect };
+  const plan = await previewTodoOccurrence(f.pmRoot, input);
+  await f.client.schemaAddField("required_for_successor", { type: "string", requiredOnCreate: true, requiredTypes: ["Task"] });
+  const result = await applyTodoOccurrence(f.pmRoot, { ...input, expectedRevision: plan.revision }, { author: "test-agent" });
+  assert.equal(result.code, "write_failed", JSON.stringify(result));
+  assert.equal(result.remedy, "Ensure pm-todos is active and Task creation is permitted; inspect health, then preview again.");
+  assert.equal((await previewTodoOccurrence(f.pmRoot, input)).targetExists, false);
+});
+
+test("one verified successor history supplies the revision, ownership and schedule in a preview", async t => {
+  const f = await fixture(t), id = await f.source("history-snapshot"), input = { id, dialect };
+  const initial = await previewTodoOccurrence(f.pmRoot, input);
+  assert.ok(initial.nextId);
+  const created = await applyTodoOccurrence(f.pmRoot, { ...input, expectedRevision: initial.revision }, { author: "test-agent" });
+  assert.equal(created.action, "created");
+  const history = getHistoryPath(f.pmRoot, initial.nextId), original = readFileSync(history);
+  const nativeRead = fsPromises.readFile;
+  let interrupted = false;
+  const spy = t.mock.method(fsPromises, "readFile", (async (...args: Parameters<typeof nativeRead>) => {
+    const bytes = await nativeRead(...args);
+    if (args[0] === history && !interrupted) {
+      interrupted = true;
+      writeFileSync(history, "");
+    }
+    return bytes;
+  }) as typeof nativeRead);
+  try {
+    const result = await previewTodoOccurrence(f.pmRoot, input);
+    assert.equal(interrupted, true);
+    assert.equal(result.action, "unchanged", JSON.stringify(result));
+    assert.equal(result.targetRevision, created.targetRevision);
+    assert.deepEqual(result.stored, created.stored);
+  } finally { spy.mock.restore(); writeFileSync(history, original); }
 });

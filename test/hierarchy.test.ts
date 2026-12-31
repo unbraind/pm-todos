@@ -1,7 +1,9 @@
 import { testDepth, testTime } from "./support/depth.ts";
 /** Real tracker acceptance for reviewed checklist relationships, including replay and races. */
 import assert from "node:assert/strict";
-import { rmSync, readFileSync, writeFileSync, mkdirSync, symlinkSync, cpSync } from "node:fs";
+import { createHash } from "node:crypto";
+import fs, { rmSync, readFileSync, writeFileSync, mkdirSync, symlinkSync, cpSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
@@ -466,4 +468,178 @@ process.stdout.write(JSON.stringify(receipt));`;
   assert.equal(result.error, undefined); assert.equal(result.status, 0, result.stderr);
   const receipt = JSON.parse(result.stdout) as TodoHierarchyResult;
   assert.equal(receipt.ok, false); assert.equal(receipt.refusals[0].code, "orphan_row"); assert.equal(receipt.applied, 0);
+});
+
+test("hierarchy export limits selection bytes and retains typed refusals", async t => {
+  const f = await fixture(t, 1);
+  const h = await createExtensionTestHarness(extension, { name: "pm-todos", capabilities: ["commands", "schema", "importers", "preflight"] });
+  const file = join(f.root, "limited.md"), session = join(f.root, "limited.json"), selection = join(f.root, "selection.json");
+  const original = JSON.stringify(f.ids), padding = " ".repeat(256 * 1024);
+  const nativeFstat = fs.fstatSync, nativeRead = fs.readSync;
+  writeFileSync(selection, original + padding);
+  const inode = fs.statSync(selection).ino;
+  let readSelection = 0, grow = false;
+  t.mock.method(fs, "fstatSync", ((fd: number) => {
+    const stat = nativeFstat(fd);
+    if (grow && stat.ino === inode) {
+      grow = false;
+      fs.appendFileSync(selection, padding.repeat(2));
+    }
+    return stat;
+  }) as typeof nativeFstat);
+  t.mock.method(fs, "readSync", ((...args: Parameters<typeof nativeRead>) => {
+    const count = nativeRead(...args);
+    if (nativeFstat(args[0]).ino === inode) readSelection += count;
+    return count;
+  }) as typeof nativeRead);
+  syncBuiltinESMExports();
+  const exitCode = process.exitCode;
+  /** Dispatch the public command through the real extension harness and scratch tracker. */
+  async function run(relation?: string) {
+    return await h.runCommand({ command: "todos hierarchy", args: ["export"], options: { file, session, selection, ...(relation ? { relation } : {}) }, pmRoot: f.pmRoot });
+  }
+  try {
+    assert.match(JSON.stringify(await run()), /Use todos hierarchy export/);
+    assert.equal(readSelection, 0);
+    assert.equal(process.exitCode, 1);
+    writeFileSync(selection, original);
+    grow = true;
+    assert.match(JSON.stringify(await run()), /Use todos hierarchy export/);
+    assert.equal(readSelection, 256 * 1024 + 1);
+    assert.equal(fs.existsSync(file), false);
+    assert.equal(fs.existsSync(session), false);
+    writeFileSync(selection, original);
+    assert.deepEqual((await run("invalid")).result, { ok: false, refusals: [{ code: "invalid_input", remedy: "Use 1..1000 unique marked rows, a version 1 sidecar, dense arrays and at most 1 MiB of Markdown." }] });
+  } finally { t.mock.restoreAll(); syncBuiltinESMExports(); process.exitCode = exitCode; }
+});
+
+test("sidecar parsing rejects extra fields, hidden positions, invalid headers and invalid revisions", async t => {
+  const f = await fixture(t, 2), { session } = await checkout(f.pmRoot, f.ids);
+  for (const invalidId of [42, "invalid id", "x".repeat(161)]) {
+    await assert.rejects(checkout(f.pmRoot, [invalidId]), { detail: {
+      code: "invalid_input",
+      remedy: "Use 1..1000 unique marked rows, a version 1 sidecar, dense arrays and at most 1 MiB of Markdown.",
+    } });
+  }
+  const hidden = Object.defineProperty([...session.rows], "0", { enumerable: false });
+  const concealed = Object.defineProperty({ ...session }, "rows", { enumerable: false });
+  const row = { ...session.rows[0], revision: "invalid" };
+  const duplicate = [session.rows[0], session.rows[0]];
+  for (const bad of [
+    { ...session, extra: true }, Object.setPrototypeOf({ ...session }, { legacy: true }), concealed, { ...session, rows: hidden },
+    { ...session, version: 2 }, { ...session, relation: "foreign" },
+    { ...session, rows: [row] }, { ...session, rows: duplicate },
+  ]) {
+    const digest = createHash("sha256").update(JSON.stringify([bad.version, bad.relation, bad.rows])).digest("hex");
+    Object.defineProperty(bad, "digest", { value: digest });
+    assert.throws(() => parseTodoHierarchySession(bad), { message: "invalid_input" });
+  }
+});
+
+test("clearing the only blocker deletes the dependency field", async t => {
+  const f = await fixture(t, 2), [parent, child] = f.ids;
+  await f.client.update(child, { blockedBy: parent, dep: [`id=${parent},kind=blocked_by`] });
+  const exported = await checkout(f.pmRoot, f.ids, "blocked_by");
+  const result = await apply(f.pmRoot, exported.session, markdown(f.ids, [null, null]), { author: "hierarchy-test" });
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.applied, 1);
+  const [document] = await state(f.pmRoot, [child]);
+  assert.equal(Object.hasOwn(document, "dependencies"), false);
+  assert.equal(Object.hasOwn(document, "blocked_by"), false);
+});
+
+/** Seed preserved legacy relations through core history writes, without command topology validation. */
+async function seedLegacyHierarchy(f: Awaited<ReturnType<typeof fixture>>, parents: readonly (string | null)[], dependencies?: core.ItemDocument["metadata"]["dependencies"][]) {
+  const settings = await core.readSettings(f.pmRoot);
+  for (const [index, id] of f.ids.entries()) {
+    await core.mutateItem({ pmRoot: f.pmRoot, settings, id, op: "update", author: "hierarchy-test", mutate(document) {
+      const parent = parents[index];
+      if (parent) document.metadata.parent = parent;
+      if (dependencies) document.metadata.dependencies = dependencies[index];
+      return { changedFields: dependencies ? ["parent", "dependencies"] : ["parent"] };
+    } });
+  }
+}
+
+test("hierarchy export refuses an empty readable selection and an existing legacy cycle", async t => {
+  const f = await fixture(t, 2);
+  await assert.rejects(checkout(f.pmRoot, ["missing-row"]), { detail: { code: "invalid_input", remedy: "Select at least one readable native item with a single-line title." } });
+  await seedLegacyHierarchy(f, [f.ids[1], f.ids[0]]);
+  await assert.rejects(checkout(f.pmRoot, f.ids), { message: "cycle" });
+});
+
+test("export reports the first selected row beyond the indentation limit", async t => {
+  const f = await fixture(t, 1);
+  for (let index = 1; index <= 101; index++) {
+    const { item } = await f.client.create({ id: `deep-${index}`, title: `Depth ${index}`, type: "Task", parent: f.ids[index - 1] });
+    f.ids.push(item.id);
+  }
+  await assert.rejects(checkout(f.pmRoot, f.ids), { detail: {
+    code: "ambiguous_indent", id: f.ids[101], remedy: "Export a shallower selection with at most 100 hierarchy levels.",
+  } });
+});
+
+test("preview distinguishes a truncated traversal from an oversized union", async t => {
+  const f = await fixture(t, 2), [parent, child] = f.ids;
+  const settings = await core.readSettings(f.pmRoot);
+  const registry = core.resolveItemTypeRegistry(settings);
+  const located = await core.locateItem(f.pmRoot, child, settings.id_prefix, settings.item_format, registry.type_to_folder);
+  assert.ok(located);
+  const { document } = await core.readLocatedItem(located, { schema: settings.schema });
+  const dir = dirname(located.itemPath);
+  const exported = await checkout(f.pmRoot, f.ids);
+  for (let index = 0; index <= 1000; index++) {
+    const id = core.normalizeItemId(`descendant-${index}`, settings.id_prefix);
+    const path = join(dir, id + ".toon");
+    writeFileSync(path, core.serializeItemDocument({ ...document, metadata: { ...document.metadata, id, parent: child } }, { format: settings.item_format }));
+    if (index !== 999 && index !== 1000) continue;
+    const complete = await core.listAllComplete({}, { pmRoot: f.pmRoot });
+    assert.equal(complete.items.length, index + 3);
+    const result = await apply(f.pmRoot, exported.session, markdown(f.ids, [null, parent]), { author: "hierarchy-test", dryRun: true });
+    if (index === 999) {
+      assert.equal(result.ok, false, JSON.stringify(result));
+      assert.equal(result.applied, 0);
+      assert.deepEqual(result.refusals[0], { code: "invalid_input", remedy: "Narrow the affected topology to at most 1000 nodes." });
+    } else {
+      assert.equal(result.ok, false, JSON.stringify(result));
+      assert.equal(result.applied, 0);
+      assert.deepEqual(result.refusals[0], { code: "invalid_input", id: child, remedy: "Narrow the affected topology to at most 1000 nodes." });
+    }
+  }
+});
+
+test("apply refuses when the locked item differs from an independently verified revision", async t => {
+  const f = await fixture(t, 2), [parent, child] = f.ids;
+  const exported = await checkout(f.pmRoot, f.ids), text = markdown(f.ids, [null, parent]);
+  const replica = join(f.root, "replica");
+  cpSync(f.pmRoot, replica, { recursive: true });
+  const result = await apply(replica, exported.session, text, { author: "hierarchy-test" });
+  assert.equal(result.applied, 1, JSON.stringify(result));
+  const located = await core.locateItem(replica, child);
+  const local = await core.locateItem(f.pmRoot, child);
+  assert.ok(located && local);
+  const history = readFileSync(core.getHistoryPath(replica, child));
+  const refusal = await apply(f.pmRoot, exported.session, text, { author: "hierarchy-test", onBoundary(at) {
+    if (at !== "locked") return;
+    // Simulate recovery replacing the verified file/history pair outside the native lease.
+    writeFileSync(local.itemPath, readFileSync(located.itemPath));
+    writeFileSync(core.getHistoryPath(f.pmRoot, child), history);
+  } });
+  assert.deepEqual(refusal.refusals[0], { code: "stale_revision", id: child, remedy: "The native locked document differs from the verified SDK revision. Preview again." });
+  assert.equal(refusal.applied, 0);
+  assert.deepEqual(readFileSync(core.getHistoryPath(f.pmRoot, child)), history);
+});
+
+test("an admissible final hierarchy can still have no validated sequence of writes", async t => {
+  const f = await fixture(t);
+  const [a, b, c, d, e] = f.ids;
+  const previous = [d, c, null, null, d];
+  const dependencies = [[], [{ id: d, kind: "child" }, { id: d, kind: "blocks" }], [{ id: b, kind: "blocked_by" }, { id: e, kind: "parent" }], [], [{ id: a, kind: "related_to" }]];
+  await seedLegacyHierarchy(f, previous, dependencies);
+  const histories = f.ids.map(id => readFileSync(core.getHistoryPath(f.pmRoot, id), "utf8"));
+  const { session } = await checkout(f.pmRoot, f.ids);
+  const result = await apply(f.pmRoot, session, markdown(f.ids, [d, null, null, null, c]), { author: "hierarchy-test" });
+  assert.equal(result.applied, 0);
+  assert.match(result.refusals[0]?.remedy ?? "", /No fully validated sequence of native item writes/);
+  assert.deepEqual(f.ids.map(id => readFileSync(core.getHistoryPath(f.pmRoot, id), "utf8")), histories);
 });

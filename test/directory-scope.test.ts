@@ -1,6 +1,7 @@
 import { testDepth } from "./support/depth.ts";
 /** Confined filesystem operations must survive ancestor ABA swaps at every syscall boundary. */
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { basename, join } from "node:path";
 import { tmpdir } from "node:os";
@@ -165,4 +166,62 @@ test("directory scopes reject unsafe components, linked files and missing descri
     assert.throws(() => openDirectoryScope(f.tree), DirectoryScopeError);
     assert.throws(() => readonlyValidationTree(f.tree), /unsafe_validation_entry/);
   } finally { t.mock.restoreAll(); syncBuiltinESMExports(); scope.close(); fs.rmSync(f.root, { recursive: true, force: true }); }
+});
+
+test("descriptor scope refuses unavailable flags and a different directory", t => {
+  const f = fixture(1);
+  const fd = fs.openSync(f.tree, "r");
+  try {
+    const other = fs.statSync(f.outside), native = fs.fstatSync;
+    t.mock.method(fs, "fstatSync", ((candidate: number) => candidate === fd ? native(candidate) : other) as typeof native);
+    syncBuiltinESMExports();
+    assert.throws(() => directoryDescriptorPath(fd), DirectoryScopeError);
+  } finally { t.mock.restoreAll(); syncBuiltinESMExports(); fs.closeSync(fd); fs.rmSync(f.root, { recursive: true, force: true }); }
+
+  const source = new URL("../directory-scope.ts", import.meta.url).href;
+  for (const flag of ["O_DIRECTORY", "O_NOFOLLOW"]) {
+    const preload = `
+      import { constants } from 'node:fs';
+      import { registerHooks } from 'node:module';
+      const source = ${JSON.stringify(source)};
+      registerHooks({
+        resolve(specifier, context, next) {
+          if (specifier === 'node:fs' && context.parentURL === source) {
+            const shim = "export * from 'node:fs'; import {constants as native} from 'node:fs'; " +
+              "export const constants = " + JSON.stringify({ ...constants, [${JSON.stringify(flag)}]: undefined });
+            return { url: 'data:text/javascript,' + encodeURIComponent(shim), shortCircuit: true };
+          }
+          return next(specifier, context);
+        },
+      });
+    `;
+    execFileSync(process.execPath, ["--import", "data:text/javascript," + encodeURIComponent(preload), "--input-type=module", "-e", `
+      import assert from 'node:assert/strict';
+      import { openSync, closeSync } from 'node:fs';
+      import { directoryDescriptorPath, DirectoryScopeError } from ${JSON.stringify(source)};
+      const fd = openSync('.');
+      try { assert.throws(() => directoryDescriptorPath(fd), DirectoryScopeError); }
+      finally { closeSync(fd); }
+    `]);
+  }
+});
+
+test("descriptor scope uses the descriptor view for the operating system", t => {
+  const nativeOpen = fs.openSync;
+  const fd = nativeOpen(".", "r");
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+  try {
+    if (process.platform === "linux") {
+      Object.defineProperty(process, "platform", { ...platform, value: "freebsd" });
+      // Exercise the alternate path even on Linux hosts where procfs has no /dev/fd alias.
+      t.mock.method(fs, "openSync", ((path: Parameters<typeof nativeOpen>[0], flags: number) => {
+        return nativeOpen(path === `/dev/fd/${fd}/.` ? `/proc/self/fd/${fd}/.` : path, flags);
+      }) as typeof nativeOpen);
+      syncBuiltinESMExports();
+    }
+    assert.equal(directoryDescriptorPath(fd), "/dev/fd/" + fd);
+  } finally {
+    t.mock.restoreAll(); syncBuiltinESMExports();
+    Object.defineProperty(process, "platform", platform); fs.closeSync(fd);
+  }
 });
