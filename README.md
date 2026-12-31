@@ -616,7 +616,8 @@ reason. This watcher proposes edits to known identities; create new items with
 pm todos session export --file review.txt --session baseline.json
 ```
 
-This example edits the demo list and keeps the session marker before running the watcher.
+The next block needs the `review.txt` and `baseline.json` that this export wrote. It edits one title, keeps the session
+marker, and runs the watcher.
 
 ```sh
 node -e 'const fs = require("node:fs"); fs.writeFileSync("review.txt", fs.readFileSync("review.txt", "utf8").replace("Review release notes", "Proofread release notes"))'
