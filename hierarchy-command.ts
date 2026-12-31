@@ -1,9 +1,9 @@
 /** Filesystem transport for revision-bound checklist repair sessions. */
-import { constants, closeSync, fstatSync, openSync, writeFileSync } from "node:fs";
+import { constants, closeSync, fstatSync, openSync, readSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { CommandHandlerContext } from "@unbrained/pm-cli/sdk/authoring";
 import { applyTodoHierarchy, exportTodoHierarchy, TodoHierarchyError, type TodoHierarchyRelation } from "./hierarchy.ts";
-import { NotUtf8Error, readUtf8 } from "./utf8.ts";
+import { decodeUtf8, NotUtf8Error } from "./utf8.ts";
 
 /** Read bounded regular files without blocking on FIFOs or following final symlinks. */
 function read(path: string, limit: number): string {
@@ -11,9 +11,16 @@ function read(path: string, limit: number): string {
   try {
     const info = fstatSync(fd);
     if (!info.isFile() || info.size > limit) throw new Error();
-    const text = readUtf8(fd);
-    if (Buffer.byteLength(text) > limit) throw new Error();
-    return text;
+    // A file can grow after fstat. Read at most one byte past the permitted size.
+    const bytes = Buffer.allocUnsafe(limit + 1);
+    let used = 0;
+    while (used < bytes.length) {
+      const count = readSync(fd, bytes, used, bytes.length - used, null);
+      if (count === 0) break;
+      used += count;
+    }
+    if (used > limit) throw new Error();
+    return decodeUtf8(bytes.subarray(0, used));
   } finally { closeSync(fd); }
 }
 /** Exclusively create review files; retain partial output because a peer may have edited it. */

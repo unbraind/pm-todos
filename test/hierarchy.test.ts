@@ -475,21 +475,22 @@ test("hierarchy export limits selection bytes and retains typed refusals", async
   const h = await createExtensionTestHarness(extension, { name: "pm-todos", capabilities: ["commands", "schema", "importers", "preflight"] });
   const file = join(f.root, "limited.md"), session = join(f.root, "limited.json"), selection = join(f.root, "selection.json");
   const original = JSON.stringify(f.ids), padding = " ".repeat(256 * 1024);
-  const nativeFstat = fs.fstatSync, nativeRead = fs.readFileSync;
+  const nativeFstat = fs.fstatSync, nativeRead = fs.readSync;
   writeFileSync(selection, original + padding);
   const inode = fs.statSync(selection).ino;
-  let readSelection = false, grow = false;
+  let readSelection = 0, grow = false;
   t.mock.method(fs, "fstatSync", ((fd: number) => {
     const stat = nativeFstat(fd);
     if (grow && stat.ino === inode) {
       grow = false;
-      fs.appendFileSync(selection, padding);
+      fs.appendFileSync(selection, padding.repeat(2));
     }
     return stat;
   }) as typeof nativeFstat);
-  t.mock.method(fs, "readFileSync", ((...args: Parameters<typeof nativeRead>) => {
-    if (typeof args[0] === "number" && nativeFstat(args[0]).ino === inode) readSelection = true;
-    return nativeRead(...args);
+  t.mock.method(fs, "readSync", ((...args: Parameters<typeof nativeRead>) => {
+    const count = nativeRead(...args);
+    if (nativeFstat(args[0]).ino === inode) readSelection += count;
+    return count;
   }) as typeof nativeRead);
   syncBuiltinESMExports();
   const exitCode = process.exitCode;
@@ -499,12 +500,12 @@ test("hierarchy export limits selection bytes and retains typed refusals", async
   }
   try {
     assert.match(JSON.stringify(await run()), /Use todos hierarchy export/);
-    assert.equal(readSelection, false);
+    assert.equal(readSelection, 0);
     assert.equal(process.exitCode, 1);
     writeFileSync(selection, original);
     grow = true;
     assert.match(JSON.stringify(await run()), /Use todos hierarchy export/);
-    assert.equal(readSelection, true);
+    assert.equal(readSelection, 256 * 1024 + 1);
     assert.equal(fs.existsSync(file), false);
     assert.equal(fs.existsSync(session), false);
     writeFileSync(selection, original);
