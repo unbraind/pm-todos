@@ -1,9 +1,10 @@
 /** Bounded filesystem transport for the explicit source-selection SDK. */
-import { constants, closeSync, fstatSync, openSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { constants, closeSync, fstatSync, openSync, realpathSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { DirectoryScopeError, openDirectoryScope } from "./directory-scope.ts";
 import type { CommandHandlerContext } from "@unbrained/pm-cli/sdk/authoring";
 import { applyTodoSourceSelection, exportTodoSourceSelection, parseTodoSourceManifest, TodoSourceError } from "./source-sessions.ts";
+import { NotUtf8Error, readUtf8 } from "./utf8.ts";
 
 /** Reject nonregular or oversized files without following a final symlink. */
 function read(path: string | number, limit: number): string {
@@ -11,7 +12,7 @@ function read(path: string | number, limit: number): string {
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile() || stat.size > limit) throw new TodoSourceError("invalid_input", "Use regular JSON and todo.txt files within the documented size bounds.");
-    const value = readFileSync(fd, "utf8");
+    const value = readUtf8(fd);
     if (Buffer.byteLength(value) > limit) throw new TodoSourceError("invalid_input", "Split the selection to stay within the documented size bounds.");
     return value;
   } finally { closeSync(fd); }
@@ -52,7 +53,7 @@ export async function runTodoSourceCommand(ctx: CommandHandlerContext): Promise<
     } finally { scope.close(); }
   } catch (error) {
     process.exitCode = 1;
-    const known = error instanceof TodoSourceError ? error : error instanceof DirectoryScopeError ? new TodoSourceError("source_scope", error.message) : new TodoSourceError("invalid_input", "Check the selection, unchanged manifest, editing directory and readable regular input files.");
+    const known = error instanceof TodoSourceError ? error : error instanceof DirectoryScopeError ? new TodoSourceError("source_scope", error.message) : error instanceof NotUtf8Error ? new TodoSourceError("invalid_input", NotUtf8Error.remedy) : new TodoSourceError("invalid_input", "Check the selection, unchanged manifest, editing directory and readable regular input files.");
     return { ok: false, refusals: [{ code: known.code, remedy: known.remedy, ...(known.id ? { id: known.id } : {}) }] };
   }
 }
