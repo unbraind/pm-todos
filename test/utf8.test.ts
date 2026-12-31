@@ -57,11 +57,11 @@ test("a second file in another encoding stops the import before the first is wri
 
 test("UTF-8 files keep every letter, with and without a byte order mark", async (t) => {
   const { root, pmRoot, harness, state } = await fixture(t);
-  for (const [name, text] of [["plain.md", "- [ ] Maß € 漢字 🌱\n"], ["mark.md", "\uFEFF- [ ] Übung nach der Marke\n"]] as const) {
+  for (const [name, text] of [["plain.md", "- [ ] Maß € 漢字 🌱\n"], ["mark.md", "\uFEFF- [ ] Übung nach der Marke\n"], ["stray.md", "<!-- a stray \0 -->\n- [ ] Behind a NUL\n"]] as const) {
     writeFileSync(join(root, name), text);
     await harness.runCommand({ command: "todos import", args: [join(root, name)], pmRoot });
   }
-  assert.deepEqual((await state()).map(({ title }) => title).sort(), ["Größe prüfen", "Maß € 漢字 🌱", "Übung nach der Marke"].sort());
+  assert.deepEqual((await state()).map(({ title }) => title).sort(), ["Größe prüfen", "Maß € 漢字 🌱", "Übung nach der Marke", "Behind a NUL"].sort());
 });
 
 test("the session commands refuse an edited file and a sidecar in another encoding", async (t) => {
