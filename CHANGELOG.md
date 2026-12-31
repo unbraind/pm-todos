@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- An edited todo.txt file that is not UTF-8 replaces letters in the tracker without a word ([pm-todos-source-not-utf8](https://github.com/unbraind/pm-todos/blob/main/.agents/pm/issues/pm-todos-source-not-utf8.toon))
 - Name a short item id as the reason instead of a damaged history, and test or remove 39 places that no test ran ([pm-todos-hidden-coverage-gaps](https://github.com/unbraind/pm-todos/blob/main/.agents/pm/issues/pm-todos-hidden-coverage-gaps.toon))
 
 ### Dependencies
