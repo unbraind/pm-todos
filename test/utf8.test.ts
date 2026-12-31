@@ -10,7 +10,7 @@ import extension from "../index.ts";
 
 const latin1 = (text: string) => Buffer.from(text, "latin1");
 const utf16 = (text: string) => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, "utf16le")]);
-const remedy = "Save the edited files as UTF-8 and run the command again; nothing was changed.";
+const remedy = "Save the edited files as UTF-8 text without NUL characters and run the command again; nothing was changed.";
 
 /** A tracker with one item, a folder for files and the commands of the package. */
 async function fixture(t: TestContext) {
@@ -29,7 +29,8 @@ test("import, sync and validate refuse other encodings and keep the file and the
   const { root, pmRoot, harness, state } = await fixture(t);
   const before = await state();
   for (const [name, bytes] of [["latin.md", latin1("- [ ] Größe\n")], ["utf16.md", utf16("- [ ] Größe\n")], ["unmarked.md", Buffer.from("- [ ] Plain letters\n", "utf16le")],
-    ["chance.md", Buffer.from("- [ ] 你好世界你好世界\n", "utf16le")], ["big-endian.md", Buffer.from("- [ ] 你好世界\n", "utf16le").swap16()]] as const) {
+    ["chance.md", Buffer.from("- [ ] 你好世界你好世界\n", "utf16le")], ["big-endian.md", Buffer.from("- [ ] 你好世界\n", "utf16le").swap16()],
+    ["utf32.md", Buffer.concat([..."- [ ] Plain letters\n"].map((letter) => Buffer.from([letter.charCodeAt(0), 0, 0, 0])))], ["stray.md", Buffer.from("<!-- a stray \0 -->\n- [ ] Behind a NUL\n")]] as const) {
     const file = join(root, name);
     writeFileSync(file, bytes);
     for (const command of ["todos import", "todos sync", "todos validate"]) {
@@ -58,11 +59,11 @@ test("a second file in another encoding stops the import before the first is wri
 
 test("UTF-8 files keep every letter, with and without a byte order mark", async (t) => {
   const { root, pmRoot, harness, state } = await fixture(t);
-  for (const [name, text] of [["plain.md", "- [ ] Maß € 漢字 🌱\n"], ["mark.md", "\uFEFF- [ ] Übung nach der Marke\n"], ["stray.md", "<!-- a stray \0 -->\n- [ ] Behind a NUL\n"]] as const) {
+  for (const [name, text] of [["plain.md", "- [ ] Maß € 漢字 🌱\n"], ["mark.md", "\uFEFF- [ ] Übung nach der Marke\n"]] as const) {
     writeFileSync(join(root, name), text);
     await harness.runCommand({ command: "todos import", args: [join(root, name)], pmRoot });
   }
-  assert.deepEqual((await state()).map(({ title }) => title).sort(), ["Größe prüfen", "Maß € 漢字 🌱", "Übung nach der Marke", "Behind a NUL"].sort());
+  assert.deepEqual((await state()).map(({ title }) => title).sort(), ["Größe prüfen", "Maß € 漢字 🌱", "Übung nach der Marke"].sort());
 });
 
 test("the session commands refuse an edited file and a sidecar in another encoding", async (t) => {
