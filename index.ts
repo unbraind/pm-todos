@@ -2977,7 +2977,7 @@ const defineExtension = <TModule extends ExtensionModule>(module: TModule): TMod
 
 export default defineExtension({
   name: "pm-todos",
-  version: "2026.12.30",
+  version: "2026.12.31",
 
   activate(api: ExtensionApi) {
     api.registerCommand({
