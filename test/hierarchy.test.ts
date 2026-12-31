@@ -519,7 +519,7 @@ test("sidecar parsing rejects extra fields, hidden positions, invalid headers an
   const row = { ...session.rows[0], revision: "invalid" };
   const duplicate = [session.rows[0], session.rows[0]];
   for (const bad of [
-    { ...session, extra: true }, concealed, { ...session, rows: hidden },
+    { ...session, extra: true }, Object.setPrototypeOf({ ...session }, { legacy: true }), concealed, { ...session, rows: hidden },
     { ...session, version: 2 }, { ...session, relation: "foreign" },
     { ...session, rows: [row] }, { ...session, rows: duplicate },
   ]) {
@@ -614,4 +614,25 @@ test("apply refuses when the locked item differs from an independently verified 
   assert.deepEqual(refusal.refusals[0], { code: "stale_revision", id: child, remedy: "The native locked document differs from the verified SDK revision. Preview again." });
   assert.equal(refusal.applied, 0);
   assert.deepEqual(readFileSync(core.getHistoryPath(f.pmRoot, child)), history);
+});
+
+test("an admissible final hierarchy can still have no validated sequence of writes", async t => {
+  const f = await fixture(t);
+  const [a, b, c, d, e] = f.ids;
+  const previous = [d, c, null, null, d];
+  const dependencies = [[], [{ id: d, kind: "child" }, { id: d, kind: "blocks" }], [{ id: b, kind: "blocked_by" }, { id: e, kind: "parent" }], [], [{ id: a, kind: "related_to" }]];
+  const settings = await core.readSettings(f.pmRoot);
+  for (const [index, id] of f.ids.entries()) {
+    await core.mutateItem({ pmRoot: f.pmRoot, settings, id, op: "update", author: "hierarchy-test", mutate(document) {
+      const parent = previous[index];
+      if (parent) document.metadata.parent = parent;
+      document.metadata.dependencies = dependencies[index];
+      return { changedFields: ["parent", "dependencies"] };
+    } });
+  }
+  const exported = await checkout(f.pmRoot, f.ids), before = await state(f.pmRoot, f.ids);
+  const result = await apply(f.pmRoot, exported.session, markdown(f.ids, [d, null, null, null, c]), { author: "hierarchy-test" });
+  assert.equal(result.applied, 0);
+  assert.match(result.refusals[0]?.remedy ?? "", /No fully validated sequence of native item writes/);
+  assert.deepEqual(await state(f.pmRoot, f.ids), before);
 });
