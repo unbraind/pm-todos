@@ -14,6 +14,8 @@ import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
 import { packExtension } from "./packed-fixture.ts";
 import extension, { createTodoEditingSession, reconcileTodoEditingSession, exportTodoEditingSession, applyTodoEditingSession, serializeTodoTxtLine, type PmItem } from "../index.ts";
 
+import { normalizeTodoEditingText } from "../sessions.ts";
+
 const item: PmItem = { id: "task-one", title: "Original", status: "open", priority: 2, tags: ["project"] };
 
 /** Give child imports a separate budget, then bound parsing in a killable child. */
@@ -457,4 +459,13 @@ test("partial sidecar and text write failures remove only newly created outputs"
     assert.match(readFileSync(file, "utf8"), /Partial export fixture/);
     assert.equal(JSON.parse(readFileSync(sidecar, "utf8")).entries.length, 1);
   } finally { t.mock.restoreAll(); syncBuiltinESMExports(); rmSync(root, { recursive: true, force: true }); }
+});
+
+
+test("editor normalization preserves invalid rows for reconciliation to explain", () => {
+  const unmarked = "A task  without a marker  ";
+  const badDate = "A task due:2026-02-30 pm-session:task-one";
+  assert.equal(normalizeTodoEditingText(unmarked), unmarked + "\n");
+  assert.equal(normalizeTodoEditingText(badDate), badDate + "\n");
+  assert.equal(normalizeTodoEditingText("Original  task pm-session:task-one  "), "Original task pm-session:task-one\n");
 });
