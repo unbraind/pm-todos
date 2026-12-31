@@ -474,14 +474,14 @@ export interface TodoContextSnapshot {
   focus: TodoContextFocusItem[];
 }
 
-const CONTEXT_STATUS_ORDER: Record<string, number> = {
-  in_progress: 0,
-  blocked: 1,
-  open: 2,
-  draft: 3,
-  closed: 4,
-  canceled: 5,
-};
+const CONTEXT_STATUS_ORDER = new Map([
+  ["in_progress", 0], ["blocked", 1], ["open", 2], ["draft", 3], ["closed", 4], ["canceled", 5],
+]);
+
+/** Use the same fallback rank for every status outside the built-in triage order. */
+function contextStatusRank(status: string): number {
+  return CONTEXT_STATUS_ORDER.get(status) ?? 99;
+}
 
 function normalizeDeadlineDate(deadline?: string): string | undefined {
   if (!deadline) return undefined;
@@ -532,8 +532,8 @@ function toSortedCountRecord(
 export function sortItemsForContext(items: PmItem[]): PmItem[] {
   const copy = [...items];
   copy.sort((a, b) => {
-    const statusRankA = CONTEXT_STATUS_ORDER[a.status] ?? 99;
-    const statusRankB = CONTEXT_STATUS_ORDER[b.status] ?? 99;
+    const statusRankA = contextStatusRank(a.status);
+    const statusRankB = contextStatusRank(b.status);
     if (statusRankA !== statusRankB) return statusRankA - statusRankB;
 
     const priorityA = a.priority ?? Number.POSITIVE_INFINITY;
@@ -629,7 +629,7 @@ export function buildTodoContextSnapshot(items: PmItem[], options: TodoContextBu
     counts: {
       byStatus: toSortedCountRecord(
         byStatusMap,
-        (a, b) => (CONTEXT_STATUS_ORDER[a] ?? 99) - (CONTEXT_STATUS_ORDER[b] ?? 99) || compareText(a, b),
+        (a, b) => contextStatusRank(a) - contextStatusRank(b) || compareText(a, b),
       ),
       byType: toSortedCountRecord(byTypeMap),
       highPriority,
@@ -695,19 +695,6 @@ export function extractMarkdownDue(text: string): { text: string; deadline?: str
   };
 }
 
-/**
- * Strip a trailing `regex` match from `text` (the regex MUST anchor to `$` and
- * capture the payload in group 1) and return the cleaned text plus the trimmed
- * capture. When the regex does not match, `value` is undefined and `text` is
- * returned unchanged.
- */
-function extractTrailing(text: string, regex: RegExp): { text: string; value?: string } {
-  const m = regex.exec(text);
-  if (!m) return { text };
-  const value = m[1]?.trim();
-  return { text: text.slice(0, m.index).trim(), value: value || undefined };
-}
-
 // A trailing `<!-- pm-id -->` provenance comment, exactly as the exporter emits
 // it (`- [ ] Title <!-- pm-abc123 -->`). The capture is constrained to pm-cli's
 // item-id grammar — one or more alphanumeric segments joined by hyphens
@@ -717,7 +704,7 @@ function extractTrailing(text: string, regex: RegExp): { text: string; value?: s
 // hand-written line is never mistaken for provenance — which would otherwise
 // set a bogus `pmId` AND, via the type-tag gate below, strip a legitimate
 // trailing `[WIP]` from the title.
-// NOTE: no leading `\s*`. `extractTrailing` runs this pattern BEFORE it trims
+// NOTE: no leading `\s*`. The provenance extractor runs this pattern before it trims
 // anything - it trims the match's prefix afterwards - so the reason a leading
 // `\s*` is unnecessary is that the caller passes text it has already trimmed.
 // Adding one anyway causes polynomial backtracking, because the engine retries
@@ -732,8 +719,9 @@ const PM_ID_COMMENT_RE = /<!--\s*([A-Za-z0-9]+(?:-[A-Za-z0-9]+)+)\s*-->\s*$/;
  * exporter always emits exactly one, at end of line).
  */
 export function extractPmIdComment(text: string): { text: string; id?: string } {
-  const { text: cleaned, value } = extractTrailing(text, PM_ID_COMMENT_RE);
-  return { text: cleaned, id: value };
+  const match = PM_ID_COMMENT_RE.exec(text);
+  if (!match) return { text, id: undefined };
+  return { text: text.slice(0, match.index).trim(), id: match[1] };
 }
 
 // pm's built-in item types, for callers without a project; the commands take the
@@ -894,15 +882,6 @@ export function parseMarkdownTodos(md: string, file?: string, types?: readonly s
     }
   }
   return todos;
-}
-
-/**
- * Filter parsed todos to a single section (matched case-insensitively against
- * the raw heading text).
- */
-function filterBySection(todos: TodoItem[], section: string): TodoItem[] {
-  const want = section.trim().toLowerCase();
-  return todos.filter((t) => (t.section ?? "").toLowerCase() === want);
 }
 
 function mapStatusToPm(checked: boolean, closedAs: string, openAs = "open"): string {
@@ -1335,6 +1314,11 @@ function parsePiTodo(value: unknown, index: number): PiTodo {
   return { id, text, done };
 }
 
+/** Preserve the original failure reason, including values thrown outside Error. */
+function thrownMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 /**
  * Parse the todo extension's tool-result details payload. The canonical shape
  * mirrors upstream `todo.ts`: `{ action, todos, nextId }`. For convenience, a
@@ -1345,7 +1329,7 @@ export function parsePiTodoDetails(content: string): PiTodoDetails {
   try {
     parsed = JSON.parse(content);
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
+    const msg = thrownMessage(err);
     throw new CommandError(`Invalid todojson: ${msg}`, EXIT_CODE.USAGE);
   }
 
@@ -1457,10 +1441,11 @@ export function serializePiTodoDetails(items: PmItem[], registry: RuntimeStatusR
     nextId += 1;
   }
 
+  // Each row has a preserved id or received its new id in the loop above.
   const todos = rows
-    .sort((a, b) => (a.todoId ?? 0) - (b.todoId ?? 0))
+    .sort((a, b) => a.todoId! - b.todoId!)
     .map((row) => ({
-      id: row.todoId ?? 0,
+      id: row.todoId!,
       text: row.item.title,
       done: mapPmStatusToChecked(row.item.status, registry),
     }));
@@ -1534,7 +1519,7 @@ export function parseJsonl(content: string): PmItem[] {
     try {
       parsed = JSON.parse(line);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = thrownMessage(err);
       throw new CommandError(`Invalid jsonl on line ${i + 1}: ${msg}`, EXIT_CODE.USAGE);
     }
     if (!isRecord(parsed)) {
@@ -1705,7 +1690,7 @@ export function validateTodoFile(
         seen.add(todo.id);
       }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = thrownMessage(err);
       issues.push({ line: 0, severity: "error", message: msg, text: "" });
     }
     return { issues, taskCount };
@@ -1734,7 +1719,7 @@ export function validateTodoFile(
           issues.push({ line: i + 1, severity: "error", message: `Invalid priority '${parsed.priority}' (expected integer 0-4)`, text: raw.trim() });
         }
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err);
+        const msg = thrownMessage(err);
         issues.push({ line: i + 1, severity: "error", message: `Invalid JSON: ${msg}`, text: raw.trim() });
       }
     }
@@ -1744,15 +1729,11 @@ export function validateTodoFile(
   if (format === "todotxt") {
     for (let i = 0; i < lines.length; i++) {
       const raw = lines[i];
-      if (raw.trim() === "") continue;
       const item = parseTodoTxtLine(raw);
       if (!item) continue;
       taskCount++;
       if (item.due !== undefined && !isValidIsoDate(item.due)) {
         issues.push({ line: i + 1, severity: "error", message: `Invalid due date '${item.due}' (expected YYYY-MM-DD)`, text: raw.trim() });
-      }
-      if (item.priorityLetter !== undefined && !/^[A-Z]$/.test(item.priorityLetter)) {
-        issues.push({ line: i + 1, severity: "error", message: `Invalid priority '${item.priorityLetter}' (expected A-Z)`, text: raw.trim() });
       }
       if (item.text === "") {
         issues.push({ line: i + 1, severity: "warning", message: "Task has no description text", text: raw.trim() });
@@ -1820,7 +1801,7 @@ function readTodoFile(path: string, failure: string, resolvePath = false): strin
   try {
     return readUtf8(resolvePath ? resolve(path) : path);
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
+    const msg = thrownMessage(err);
     const exitCode = /ENOENT|no such file/i.test(msg) ? EXIT_CODE.NOT_FOUND : EXIT_CODE.GENERIC_FAILURE;
     throw new CommandError(`${failure} ${path}: ${msg}`, exitCode);
   }
@@ -2028,7 +2009,7 @@ interface NormalizedTodo {
   ownHeading?: boolean;
   indent: number;
   lineNumber: number;
-  file?: string;
+  file: string;
   /** Source todojson id, when importing TodoDetails JSON. */
   todoId?: number;
   /** pm id parsed from a `<!-- pm-id -->` comment (markdown only); upsert key. */
@@ -2065,7 +2046,7 @@ const readsAsTags = (tags: unknown): boolean =>
  */
 function parseFileToNormalized(
   md: string,
-  file: string | undefined,
+  file: string,
   format: TodoImportFormat,
   mapping: TodoTxtMapping = "tags",
   registry: RuntimeStatusRegistry = DEFAULT_STATUS_REGISTRY,
@@ -2156,7 +2137,7 @@ function parseFileToNormalized(
     section: t.section,
     indent: t.indent,
     lineNumber: t.lineNumber,
-    file: t.file,
+    file,
     pmId: t.pmId,
     itemType: t.itemType,
   }));
@@ -2733,10 +2714,8 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
             }
           }
           if (opts.format === "todotxt") {
-            if (opts.todoTxtMapping === "fidelity") {
-              if (priority === undefined) update.priority = "2";
-              if (!todo.deadline) update.unset = ["deadline"];
-            }
+            // The fidelity converter already supplies a default priority.
+            if (opts.todoTxtMapping === "fidelity" && !todo.deadline) update.unset = ["deadline"];
             update.field = jsonlImportFields(todo);
             for (const [field, value] of [
               ["todos_todotxt", todo.todoTxtSource],
@@ -2800,13 +2779,13 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
           }
         }
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err);
+        const msg = thrownMessage(err);
         console.error(`${todo.file}:${todo.lineNumber}: ${existing ? "update" : "create"} failed — ${msg}`);
         // Record the loss in the structured result so it reaches the normal
         // output path (stdout), not only the stderr line above. `skipped` stays
         // as the historical count; `dropped` is the per-line report a caller or
         // script can inspect to see exactly which finished work vanished.
-        dropped.push({ file: todo.file ?? "stdin", line: todo.lineNumber, title: todo.text, reason: msg });
+        dropped.push({ file: todo.file, line: todo.lineNumber, title: todo.text, reason: msg });
         skipped++;
       }
       if (itemId !== undefined) follow(todo, location, existing, itemId);
@@ -2914,10 +2893,9 @@ export function renderDefaultMarkdown(items: PmItem[], nowIso: string, metadata 
   if (openItems.length > 0) {
     lines.push("## Open", "");
     for (const item of openItems) {
-      const check = mapPmStatusToChecked(item.status, registry) ? "x" : " ";
       const meta = metadata ? markdownMetadataSuffix(item, priorityMap) : "";
       const typeTag = item.type ? ` [${item.type}]` : "";
-      lines.push(`- [${check}] ${item.title}${meta}${typeTag} <!-- ${item.id} -->`);
+      lines.push(`- [ ] ${item.title}${meta}${typeTag} <!-- ${item.id} -->`);
     }
     lines.push("");
   }
@@ -2953,13 +2931,11 @@ export function renderGroupedMarkdown(items: PmItem[], groupBy: string, nowIso: 
  * Build export output for any supported format. Returns `count: 0` (empty
  * string) when there are no items, matching the original contract.
  */
-async function buildTodoMarkdown(opts: TodoExportOptions): Promise<{ markdown: string; count: number }> {
+async function buildTodoMarkdown(opts: TodoExportOptions & { format: TodoExportFormat; priorityMap: PriorityMapScheme }): Promise<{ markdown: string; count: number }> {
   const items = await fetchPmItems(opts);
   if (items.length === 0) return { markdown: "", count: 0 };
 
-  const format = opts.format ?? "markdown";
-  const groupBy = opts.groupBy;
-  const priorityMap = opts.priorityMap ?? "number";
+  const { format, groupBy, priorityMap } = opts;
 
   if (format === "todotxt") {
     return { markdown: serializeTodoTxt(items, opts.todoTxtMapping, opts.registry), count: items.length };
@@ -3373,7 +3349,7 @@ export default defineExtension({
           // untouched either way, but only this path tells the user which lines
           // the store is now missing.
           if (droppedLines.length === 0) throw error;
-          const reason = error instanceof Error ? error.message : String(error);
+          const reason = thrownMessage(error);
           console.error(
             `sync: imported ${importResult.imported}, updated ${importResult.updated}, but DROPPED ${droppedLines.length} item(s), and the re-export then failed (${reason}); NOT writing ${filePath} (see the 'dropped' field for file/line/reason).`,
           );
