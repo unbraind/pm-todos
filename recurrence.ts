@@ -110,28 +110,29 @@ async function read(pmRoot: string, id: string, settings: PmSettings): Promise<I
   const item = await locateItem(pmRoot, id, settings.id_prefix, settings.item_format, resolveItemTypeRegistry(settings, getActiveExtensionRegistrations()).type_to_folder);
   return item ? (await readLocatedItem(item, { schema: settings.schema, extensionFieldNames: todoExtensionFieldNames({ getActiveExtensionRegistrations }) })).document : undefined;
 }
-/** Bind a preview to its immutable history tip, including replayed content revisions. */
-async function revision(pmRoot: string, document: ItemDocument): Promise<string | undefined> {
-  const history = await readHistoryEntries(getHistoryPath(pmRoot, document.metadata.id), document.metadata.id);
-  if (!history.length || !verifyHistoryEntries(history, document).ok) return undefined;
-  return history.at(-1)?.record_hash ?? hash(["todos-legacy-revision-v1", JSON.stringify(history)]);
+interface VerifiedHistory { entries: Awaited<ReturnType<typeof readHistoryEntries>>; revision: string }
+/** Bind receipt facts to one SDK-verified history of the exact item document. */
+async function verifiedHistory(pmRoot: string, document: ItemDocument): Promise<VerifiedHistory | undefined> {
+  const entries = await readHistoryEntries(getHistoryPath(pmRoot, document.metadata.id), document.metadata.id);
+  if (!entries.length || !verifyHistoryEntries(entries, document).ok) return undefined;
+  return { entries, revision: entries.at(-1)?.record_hash ?? hash(["todos-legacy-revision-v1", JSON.stringify(entries)]) };
 }
 /** Validate provenance and recognize only occurrences this package actually created. */
-async function owned(pmRoot: string, document: ItemDocument, kv: Record<string, string>): Promise<boolean> {
+function owned(document: ItemDocument, kv: Record<string, string>, { entries }: VerifiedHistory): boolean {
   const actual = document.metadata.todos_kv as Record<string, string> | undefined;
-  const history = await readHistoryEntries(getHistoryPath(pmRoot, document.metadata.id), document.metadata.id);
-  if (!actual || !IDENTITY_KEYS.every(key => actual[key] === kv[key]) || history[0]?.op !== "create" || !verifyHistoryEntries(history, document).ok) return false;
-  const birth = replayHistoryToTarget(history, 0);
-  if (!creationMessage(history[0].message, birth)) return false;
+  if (!actual || !IDENTITY_KEYS.every(key => actual[key] === kv[key]) || entries[0]?.op !== "create") return false;
+  const birth = replayHistoryToTarget(entries, 0);
+  if (!creationMessage(entries[0].message, birth)) return false;
   const initial = birth.metadata.todos_kv as Record<string, string> | undefined;
   return Boolean(initial && IDENTITY_KEYS.every(key => initial[key] === actual[key]));
 }
 /** Internal preview includes validated native creation fields; callers only receive receipts. */
-interface Proposal { preview: TodoRecurrenceResult; intended: TodoOccurrenceSchedule; kv: Record<string, string>; item: PmItem; line: string }
+interface Proposal { preview: TodoRecurrenceResult; intended: TodoOccurrenceSchedule & { deadline: string }; kv: Record<string, string>; item: PmItem; line: string }
 /** Derive one next date from the current locked source, retaining the exact source due. */
 async function propose(pmRoot: string, input: TodoRecurrenceRequest, document: ItemDocument, settings: PmSettings, registry: RuntimeStatusRegistry): Promise<Proposal | TodoRecurrenceResult> {
-  const tip = await revision(pmRoot, document);
-  if (!tip) return refuse("invalid_history", "Inspect pm health and preserve history; obtain a valid SDK history chain before previewing again.");
+  const history = await verifiedHistory(pmRoot, document);
+  if (!history) return refuse("invalid_history", "Inspect pm health and preserve history; obtain a valid SDK history chain before previewing again.");
+  const tip = history.revision;
   if (input.expectedRevision !== undefined && input.expectedRevision !== tip) return refuse("source_conflict", "The source revision changed. Read the current item and preview again; never replay a saved plan.");
   const item = document.metadata as unknown as PmItem;
   if (!registry.terminal_done_statuses.has(item.status) || registry.terminal_canceled_statuses.has(item.status)) return refuse("not_done", "Complete the source through the configured done lifecycle; active, blocked and canceled items do not recur.");
@@ -154,7 +155,7 @@ async function propose(pmRoot: string, input: TodoRecurrenceRequest, document: I
   if (Object.entries(kv).length > 100 || Object.entries(kv).some(([key, value]) => !/^[^\s:]{1,80}$/.test(key) || typeof value !== "string" || !/^[^\s:]{1,1000}$/.test(value)) || typeof item.title !== "string" || item.title.length > 4096 || (item.priority !== undefined && (!Number.isInteger(item.priority) || item.priority < 0 || item.priority > 4)) || (item.tags !== undefined && (!Array.isArray(item.tags) || item.tags.length > 100 || Array.from(item.tags).some(tag => typeof tag !== "string" || tag.length > 128)))) return refuse("invalid_source", "Use at most 100 bounded todo.txt tokens/tags, a bounded title and priority 0–4; unsupported metadata must be reconciled before recurrence.");
   const inherited = KEYS.some(key => kv[key] !== undefined);
   if (inherited && (!/^[a-f0-9]{64}$/.test(kv.pmseries) || !/^[a-f0-9]{64}$/.test(kv.pmoccurrence) || !/^[a-f0-9]{64}$/.test(kv.pmrevision) || !date(kv.pmoriginaldue) || !/^[a-zA-Z0-9_-]{1,160}$/.test(kv.pmprevious))) return refuse("foreign_target", "Preserve externally supplied occurrence metadata; select an original source with no reserved pmseries/pmoccurrence keys.");
-  if (inherited && !await owned(pmRoot, document, kv)) return refuse("foreign_target", "This imported or externally created occurrence has no package creation receipt; select the original source or start an explicitly reviewed new series.");
+  if (inherited && !owned(document, kv, history)) return refuse("foreign_target", "This imported or externally created occurrence has no package creation receipt; select the original source or start an explicitly reviewed new series.");
   const series = inherited ? kv.pmseries : hash(["todos-series-v1", item.id]);
   const occurrence = hash(["todos-occurrence-v1", item.id]);
   const nextId = normalizeItemId("occ-" + occurrence.slice(0, 32), settings.id_prefix);
@@ -162,7 +163,7 @@ async function propose(pmRoot: string, input: TodoRecurrenceRequest, document: I
   const nextItem: PmItem = { id: nextId, title: item.title, type: "Task", status: registry.open_status, priority: item.priority, tags: item.tags, deadline: nextDue, todos_kv: nextKv, todos_todotxt: item.todos_todotxt };
   const line = serializeTodoTxtLine(nextItem, "fidelity", registry);
   if (Object.keys(nextKv).length > 100 || parseTodoTxtLine(line)?.text !== item.title || line.length > 16384 || /[\r\n]/.test(line)) return refuse("invalid_source", "Use a title representable in todo.txt, at most 100 metadata entries including provenance, and a 16384-character single-line source.");
-  const intended: TodoOccurrenceSchedule = { deadline: nextDue + "T00:00:00.000Z", rule: kv.rec, originalDue: parsed.due, anchor, status: registry.open_status };
+  const intended: Proposal["intended"] = { deadline: nextDue + "T00:00:00.000Z", rule: kv.rec, originalDue: parsed.due, anchor, status: registry.open_status };
   return { preview: { ok: true, action: "preview", created: 0, policy: POLICY, revision: tip, series, occurrence, nextId, targetExists: false, intended }, intended, kv: nextKv, item: nextItem, line };
 }
 /** Extract bounded native facts without substituting a computed schedule. */
@@ -184,13 +185,11 @@ function rawSchedule(metadata: Record<string, unknown>): string | undefined {
   if (!parsed || ["due", "rec"].some(key => parsed.bodyTokens.filter(token => token.startsWith(key + ":")).length !== 1)) return undefined;
   return JSON.stringify([parsed.due, parsed.kv.rec, parsed.done]);
 }
-/** Reconstruct the latest package-written baseline with the SDK's verified history replay. */
-async function managedSchedule(pmRoot: string, document: ItemDocument): Promise<{ schedule: TodoOccurrenceSchedule; raw: string | undefined } | undefined> {
-  const history = await readHistoryEntries(getHistoryPath(pmRoot, document.metadata.id), document.metadata.id);
-  if (!verifyHistoryEntries(history, document).ok) return undefined;
-  const index = history.map(entry => (entry.op === "create" && creationMessage(entry.message, replayHistoryToTarget(history, history.indexOf(entry)))) || (entry.op === "update" && entry.message === RESCHEDULE_MESSAGE)).lastIndexOf(true);
-  if (index < 0) return undefined;
-  const metadata = replayHistoryToTarget(history, index).metadata;
+/** Reconstruct the latest package-written schedule in the verified owned history. */
+function managedSchedule({ entries }: VerifiedHistory): { schedule: TodoOccurrenceSchedule; raw: string | undefined } {
+  const index = entries.map((entry, index) => (entry.op === "create" && creationMessage(entry.message, replayHistoryToTarget(entries, index))) || (entry.op === "update" && entry.message === RESCHEDULE_MESSAGE)).lastIndexOf(true);
+  // Ownership already verified the creation event in this same history.
+  const metadata = replayHistoryToTarget(entries, index).metadata;
   return { schedule: schedule(metadata), raw: rawSchedule(metadata) };
 }
 /** Build every materialized receipt from a fresh SDK target document, never the proposal. */
@@ -198,22 +197,22 @@ async function storedReceipt(pmRoot: string, proposal: Proposal, settings: PmSet
   const document = locked ?? await read(pmRoot, proposal.item.id, settings);
   if (!document) return refuse("target_deleted", "The successor was deleted. Restore and review that identity explicitly; recurrence will not resurrect deleted work.");
   const stored = schedule(document.metadata);
-  const targetRevision = await revision(pmRoot, document);
+  const targetHistory = await verifiedHistory(pmRoot, document);
   const kv = document.metadata.todos_kv as Record<string, string> | undefined;
   const facts: TodoRecurrenceResult = {
     ok: true, action, created, updated, policy: POLICY,
-    revision: await revision(pmRoot, source), targetRevision, targetExists: true,
+    revision: (await verifiedHistory(pmRoot, source))?.revision, targetRevision: targetHistory?.revision, targetExists: true,
     nextId: document.metadata.id, stored, intended: proposal.intended,
     nextDue: stored.deadline?.endsWith("T00:00:00.000Z") ? stored.deadline.slice(0, 10) : stored.deadline ?? undefined,
     status: stored.status,
   };
-  if (!targetRevision || !await owned(pmRoot, document, proposal.kv)) return { ...facts, ...refuse("foreign_target", "The stable successor has foreign identity or invalid history. Preserve it and inspect ownership before retrying."), created, updated };
+  if (!targetHistory || !owned(document, proposal.kv, targetHistory)) return { ...facts, ...refuse("foreign_target", "The stable successor has foreign identity or invalid history. Preserve it and inspect ownership before retrying."), created, updated };
   facts.series = kv?.pmseries;
   facts.occurrence = kv?.pmoccurrence;
   facts.originalDue = stored.originalDue ?? undefined;
   facts.anchor = stored.anchor ?? undefined;
-  const baseline = await managedSchedule(pmRoot, document);
-  if (!baseline || !equalSchedule(stored, baseline.schedule) || rawSchedule(document.metadata) !== baseline.raw) return { ...facts, ...refuse("foreign_schedule", "A peer changed the successor schedule or lifecycle. Preserve that edit; review it explicitly instead of replaying recurrence over it."), created, updated };
+  const baseline = managedSchedule(targetHistory);
+  if (!equalSchedule(stored, baseline.schedule) || rawSchedule(document.metadata) !== baseline.raw) return { ...facts, ...refuse("foreign_schedule", "A peer changed the successor schedule or lifecycle. Preserve that edit; review it explicitly instead of replaying recurrence over it."), created, updated };
   if (equalSchedule(stored, proposal.intended)) return { ...facts, action: action === "created" || action === "rescheduled" ? action : "unchanged" };
   if (action === "created" || action === "rescheduled") return { ...facts, ...refuse("target_conflict", "The stored schedule changed after publication. Read both schedules and preview again; no successful unchanged receipt is inferred."), created, updated };
   return { ...facts, action: "reschedule" };
@@ -250,7 +249,7 @@ async function reschedule(pmRoot: string, input: TodoRecurrenceRequest, proposal
         result = { ...result, ...refuse("invalid_source", "The edited successor cannot retain a bounded todo.txt representation. Review its text before rescheduling.") };
         return { changedFields: [] };
       }
-      document.metadata.deadline = proposal.intended.deadline ?? undefined;
+      document.metadata.deadline = proposal.intended.deadline;
       document.metadata.todos_kv = kv;
       document.metadata.todos_todotxt = line;
       result = { ok: true, action: "rescheduled", created: 0, updated: 1, policy: POLICY };
@@ -314,7 +313,7 @@ async function execute(pmRoot: string, value: unknown, options?: TodoRecurrenceA
               if (input.expectedTargetRevision) { result = refuse("target_deleted", "The previewed successor is missing. Restore and review it explicitly; do not replay the old plan."); return { changedFields: [] }; }
               await options.onTransition?.("before_create");
               try {
-                await create({ unset: [...CREATE_UNSETS], dep: [], allowDuplicate: true, id: proposal.item.id, type: "Task", title: proposal.item.title, status: proposal.item.status, priority: proposal.item.priority, tags: proposal.item.tags?.join(","), deadline: proposal.intended.deadline ?? undefined, author: options.author, message: MESSAGE, field: ["todos_kv=" + JSON.stringify(proposal.kv), "todos_todotxt=" + proposal.line] }, { pmRoot });
+                await create({ unset: [...CREATE_UNSETS], dep: [], allowDuplicate: true, id: proposal.item.id, type: "Task", title: proposal.item.title, status: proposal.item.status, priority: proposal.item.priority, tags: proposal.item.tags?.join(","), deadline: proposal.intended.deadline, author: options.author, message: MESSAGE, field: ["todos_kv=" + JSON.stringify(proposal.kv), "todos_todotxt=" + proposal.line] }, { pmRoot });
                 published = "created";
                 result = { ok: true, action: "created", created: 1, policy: POLICY };
               } catch {
