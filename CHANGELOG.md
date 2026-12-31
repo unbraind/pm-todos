@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Use the invocation and project author for TODO apply history ([pm-todos-9bwj](https://github.com/unbraind/pm-todos/blob/main/.agents/pm/issues/pm-todos-9bwj.toon))
+- Make the npm README runnable end to end ([pm-todos-vps5](https://github.com/unbraind/pm-todos/blob/main/.agents/pm/issues/pm-todos-vps5.toon))
+
 ## 2026.12.31 - 2026-12-31
 
 ### Fixed

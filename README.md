@@ -1,40 +1,26 @@
 # pm-todos
 
-Markdown TODO round-trip for [pm-cli](https://github.com/unbraind/pm-cli).
-
-Import markdown checkboxes (`- [ ]` and `- [x]`) as pm items and export pm items back to markdown TODO lists.
-
-The parser understands **nested/indented sub-tasks**, **section headers** (`## …` mapped to tags), **priority markers** (`(p1)` and `!`/`!!`/`!!!`), markdown `due:YYYY-MM-DD` metadata, and can import **multiple files at once** via a `--glob` pattern.
-
-In addition to markdown, pm-todos imports and exports the de-facto [**todo.txt**](https://github.com/todotxt/todo.txt) format, exports **GitHub-flavored task lists**, **JSON Lines** (`jsonl`) and a flat **checkbox** markdown variant, imports/exports the `TodoDetails` JSON state used by the pi coding-agent `todo` tool, and **bidirectionally syncs** a file with the pm store. It can **group** exports into sections by status/sprint/type, **filter** by status/type, remap priorities (`number`/`letter`), and **validate** a TODO file without importing it.
+pm-todos lets [pm-cli](https://github.com/unbraind/pm-cli) users import, export and sync task lists. It supports Markdown, todo.txt, JSON Lines and pi coding-agent todo state.
 
 ---
 
 ## Installation
 
-```bash
-pm package install npm:pm-todos --global
-```
-
-> The `npm:` prefix is required. A bare `pm package install pm-todos` resolves only a local
-> directory or a bundled alias, never the registry, and a
-> `github.com/unbraind/pm-todos` source cannot work either — pm copies a GitHub
-> source as-is without building it, and this repository does not commit `dist/`.
-
-Or install locally:
+You need pm and Node.js. Open a new terminal in a folder outside any pm project and any Git repository, and use it for
+every block. The demo works as `agent-a`, so the first line drops your own pm settings in this terminal only.
 
 ```bash
-pm package install npm:pm-todos
+unset PM_PATH PM_AUTHOR
+mkdir pm-todos-demo && cd pm-todos-demo &&
+  pm init release-demo --author agent-a --defaults --agent-guidance skip &&
+  pm package install npm:pm-todos --project
 ```
 
-Build manually:
+To repeat the guide, delete the `pm-todos-demo` folder it made, open a new terminal and start again with this block.
 
-```bash
-git clone https://github.com/unbraind/pm-todos.git
-cd pm-todos
-npm install
-npm run build
-```
+In an existing project, run only the install command. For a global install, use
+`pm package install npm:pm-todos --global`. The `npm:` prefix selects the compiled registry package.
+To build from source, clone `https://github.com/unbraind/pm-todos.git`, then run `npm install` and `npm run build` in the clone.
 
 ---
 
@@ -71,30 +57,19 @@ UTF-16, or with NUL characters is refused before anything is written: save it as
 
 Parse a markdown file for `- [ ]` and `- [x]` checkboxes and create pm items.
 
-> **Fail-fast syntax preflight.** Before any pm item is created, `import`
-> validates the **syntax of every input file** (the same checks as
-> `pm todos validate`). If any file contains a structural error — e.g. an
-> invalid `due:` date or an out-of-range priority marker — the import **aborts
-> immediately with a non-zero exit and creates no items**, naming the offending
-> file, line and problem. This prevents partial imports where malformed input
-> would otherwise be silently skipped (and, with `--glob`/multiple files, stops
-> a bad file from landing only *after* earlier files were already written).
-> Warnings (e.g. a line that resembles a checkbox but does not parse) are
-> non-fatal and reported but do not block the import.
+Import runs the same syntax checks as `pm todos validate` on every input file before writing items.
+A structural error, such as an invalid date or priority, reports the file and line and exits nonzero.
+Warnings are reported and import continues.
+
+This block only creates the demo list.
 
 ```bash
+printf '%s\n' '## Backlog' '- [ ] Draft release notes (p1)' '- [x] Collect feedback' > TODO.md
+```
+
+```bash
+pm todos import --glob 'TODO*.md' --dry-run --section Backlog
 pm todos import TODO.md
-pm todos import notes.md --dry-run
-pm todos import backlog.md --type Task --priority 2
-pm todos import --glob 'docs/**/*.md'
-pm todos import TODO.md --section Backlog
-pm todos import TODO.md --closed-as canceled
-pm todos import TODO.md --status in_progress
-pm todos import todo.txt --format todotxt
-pm todos import todo-state.json --format todojson
-pm todos import backlog.jsonl --format jsonl --upsert
-pm todos import checklist.md --format checkbox
-pm todos import TODO.md --upsert
 ```
 
 **Flags**
@@ -127,13 +102,8 @@ pm todos import TODO.md --upsert
 
 #### Idempotent re-import (`--upsert`)
 
-By **default** every checkbox is **created** as a new pm item, so re-importing the
-same file *duplicates* its items (import a 5-item file twice → 10 items). This is
-unchanged.
-
-With **`--upsert`**, an import **updates matching items in place instead of
-creating duplicates**, so the same file can be re-imported repeatedly without
-growth. Each incoming line is matched to an existing pm item in this order:
+Plain imports create an item for every checkbox, even on repeat runs. With
+`--upsert`, import updates matching items in place. It matches in this order:
 
 1. **Embedded id** — the `<!-- pm-id -->` comment the exporter emits. This makes
    the full **export → edit → import `--upsert`** loop land edits back on the
@@ -152,11 +122,12 @@ signature matching multiple existing items. Use distinct titles or embedded
 `<!-- pm-id -->` comments to disambiguate. The check spans all input files and
 also applies to dry-run. Plain imports without upsert still create every row.
 
+The demo edits one title after exporting the list with item IDs.
+
 ```bash
-pm todos import TODO.md            # creates (re-run duplicates)
-pm todos import TODO.md --upsert   # updates in place (re-run is a no-op delta)
-pm todos export --output TODO.md   # … then edit TODO.md …
-pm todos import TODO.md --upsert   # edits land back on the same items
+pm todos export --metadata --output TODO.md
+node -e 'const fs = require("node:fs"); fs.writeFileSync("TODO.md", fs.readFileSync("TODO.md", "utf8").replace("Draft release notes", "Review release notes"))'
+pm todos import TODO.md --upsert
 ```
 
 The result object reports `{ imported, updated, skipped }` under `--upsert`
@@ -171,6 +142,12 @@ With `--format todotxt`, lines are parsed as [todo.txt](https://github.com/todot
 - `due:YYYY-MM-DD` maps to the deadline.
 - **Default `--todotxt-mapping tags` is lossy:** `+project` and `@context` both become PM tags (lowercased and deduplicated in the tracker), and all tags export as `+project`. Source dates and arbitrary `key:value` pairs are captured by the parser/SDK conversion but are not persisted by this default import policy. Priorities export as `A`…`E` and completed priorities are omitted. Do not use this mode to preserve source context knowledge.
 - **Explicit `--todotxt-mapping fidelity` on import and export** retains the original project/context distinction, spelling, duplicates, and body token order, including `+x @x`. It persists source dates and arbitrary `key:value` tokens in namespaced extension fields, and retains original priorities `A`…`Z` (including completed priorities) while the mapped PM priority remains unchanged.
+
+This line only prepares the demo's todo.txt input.
+
+```bash
+printf '%s\n' '(B) Send release notes +release @team' > todo.txt
+```
 
 ```bash
 pm todos import todo.txt --format todotxt --todotxt-mapping fidelity
@@ -274,24 +251,15 @@ own structure.
 ### `pm todos export`
 
 Export pm items as a markdown TODO list, a todo.txt file, a GitHub-flavored task list, JSON Lines, or a flat checkbox list.
+If no items match, the command reports zero and leaves the output file alone.
 
 ```bash
 pm todos export
-pm todos export --output TODO.md
-pm todos export --status open --output backlog.md
-pm todos export --type Task
-pm todos export --format todotxt --output todo.txt
 pm todos export --format todojson --output todo-state.json
 pm todos export --format jsonl --output backlog.jsonl
 pm todos export --format checkbox --output checklist.md
 pm todos export --format tasklist --group-by sprint
-pm todos export --group-by type
-pm todos export --sort priority
-pm todos export --sort deadline --status open
-pm todos export --metadata --output TODO.md
-pm todos export --metadata --priority-map letter --output TODO.md
-pm todos export --filter status=open,type=Task --output TODO.md
-pm todos export --sort priority --reverse --output backlog.md
+pm todos export --filter status=open,type=Task --sort priority --reverse
 ```
 
 **Flags**
@@ -354,10 +322,9 @@ some. `--status` and `--tags` still apply to every line. The same holds for `imp
 
 ```bash
 pm todos sync TODO.md
-pm todos sync todo.txt --format todotxt
 pm todos sync todo-state.json --format todojson
 pm todos sync backlog.jsonl --format jsonl --filter status=open
-pm todos sync TODO.md --format checkbox --metadata --priority-map letter
+pm todos sync checklist.md --format checkbox
 pm todos sync TODO.md --dry-run
 ```
 
@@ -535,11 +502,27 @@ older blunt `pm history-repair --all` remains available as a lower-level primiti
 and occurrence ids, the intended schedule and source revision. An absent successor
 has `targetExists: false`; its proposed schedule lives only under `intended`. Existing
 successors include SDK-read `stored` facts and `targetRevision`.
-Apply is explicit and requires that revision:
+Apply requires the source `revision` returned by preview.
+
+This block only prepares a completed weekly task for the demo.
 
 ```bash
-pm todos recur preview project-weekly --dialect todotxt-weekly-v1 --json
-pm todos recur apply project-weekly --dialect todotxt-weekly-v1 --expected-revision <revision>
+printf '%s\n' 'x 2026-10-25 Check release links rec:+1w due:2026-10-20' > weekly.txt
+pm todos import weekly.txt --format todotxt --todotxt-mapping fidelity
+```
+
+```bash
+pm todos export --format jsonl --status closed --output completed.jsonl
+weekly_id=$(node -p 'require("node:fs").readFileSync("completed.jsonl", "utf8").trim().split("\n").map(line => JSON.parse(line)).find(item => item.title === "Check release links").id')
+preview=$(pm todos recur preview "$weekly_id" --dialect todotxt-weekly-v1 --json)
+printf '%s\n' "$preview"
+```
+
+Review the schedule before applying it.
+
+```bash
+revision=$(printf '%s\n' "$preview" | node -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).revision')
+pm todos recur apply "$weekly_id" --dialect todotxt-weekly-v1 --expected-revision "$revision"
 ```
 
 - `rec:+1w` through `rec:+52w` advance from the source due date.
@@ -597,7 +580,7 @@ results, refusal codes and transition observations. Results contain one receipt
 with a `created` count of 0 or 1; default CLI output is compact TOON (`--json` is
 also available). Input ids are bounded to 160 characters, authors to 80, source
 lines to 16384, titles to 4096, and metadata/tags to 100 entries; oversized or
-unsupported values are refused. [SDK example](docs/recurrence-example.md).
+unsupported values are refused. [SDK example](https://github.com/unbraind/pm-todos/blob/main/docs/recurrence-example.md).
 
 ## Conflict-aware todo.txt editing sessions
 
@@ -606,7 +589,7 @@ with an explicit source manifest. Each identified row has exactly one file owner
 moving it updates `todos_source_file` once. Duplicate ownership or a stale row in
 any selected file refuses the selection; unrelated files remain outside scope.
 The typed SDK reuses the editing-session planner and native SDK transactions.
-See the [cross-file example and concurrency contract](docs/source-editing-sessions.md).
+See the [cross-file example and concurrency contract](https://github.com/unbraind/pm-todos/blob/main/docs/source-editing-sessions.md).
 Scoped source-file IO uses kernel directory descriptors to prevent ancestor
 replacement from redirecting reads or creates. Linux procfs is supported; hosts
 without a descriptor-relative filesystem view receive a typed `source_scope`
@@ -619,7 +602,7 @@ Independent tracker edits survive; competing edits return typed conflicts with
 remedies. Deleted lines retain their items. Unchanged imports are idempotent.
 The SDK exports the same session and reconciliation operations. Receipts are
 compact TOON by default or JSON with `--json`, with at most 20 refusal details.
-See the [worked example and limits](docs/editing-sessions.md).
+See the [worked example and limits](https://github.com/unbraind/pm-todos/blob/main/docs/editing-sessions.md).
 
 ## Source change proposals
 
@@ -631,11 +614,13 @@ reason. This watcher proposes edits to known identities; create new items with
 
 ```sh
 pm todos session export --file review.txt --session baseline.json
-# Edit review.txt, keeping the trailing pm-session identities.
+# Simulate an edit to the demo list, keeping the session marker.
+node -e 'const fs = require("node:fs"); fs.writeFileSync("review.txt", fs.readFileSync("review.txt", "utf8").replace("Review release notes", "Proofread release notes"))'
 pm todos watch --file review.txt --session baseline.json --spool proposals --json
-# Continuously watch the same file; Ctrl-C / SIGTERM stops cleanly.
-pm todos watch --file review.txt --session baseline.json --spool proposals --follow
 ```
+
+To propose edits, change `review.txt` while keeping the trailing `pm-session` identities, then rerun the watch command.
+Add `--follow` to watch continuously and press Ctrl-C to stop.
 
 The default command samples twice, with a 500 ms stability window, and returns
 one compact TOON receipt (`--json` selects JSON). A concurrent save may return
@@ -643,7 +628,7 @@ one compact TOON receipt (`--json` selects JSON). A concurrent save may return
 streams compact NDJSON receipts only when their state changes. It finishes any
 in-flight persistence before stopping. The SDK offers `TodoSourceWatcher.poll()`
 and `run(signal, emit)` with the same typed `TodoWatcherReceipt` contract; see
-[the SDK example](docs/source-watcher-example.md).
+[the SDK example](https://github.com/unbraind/pm-todos/blob/main/docs/source-watcher-example.md).
 
 A stable write must have identical content across the stability window, be a
 regular UTF-8 file within the byte limit, and end with a newline (empty truncation
@@ -707,11 +692,19 @@ blocker/dependency instead. Text, checkbox edits and similar titles never pick a
 parent or change a native field. Ordinary import/export/sync retain their existing
 contracts; hierarchy application is a separate explicit action.
 
+This block only prepares two demo items and saves the IDs from `pm create --json`.
+
 ```sh
-pm todos hierarchy export --selection ids.json --file checklist.md --session hierarchy.json
-# Reindent identified rows, retaining their pm-session markers.
-pm todos hierarchy preview --file checklist.md --session hierarchy.json --json
-pm todos hierarchy apply --file checklist.md --session hierarchy.json --json
+parent_id=$(pm create --title "Prepare the release" --json | node -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).id')
+child_id=$(pm create --title "Check the package links" --json | node -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).id')
+printf '["%s","%s"]\n' "$parent_id" "$child_id" > ids.json
+```
+
+```sh
+pm todos hierarchy export --selection ids.json --file hierarchy.md --session hierarchy.json
+node -e 'const fs = require("node:fs"); const text = fs.readFileSync("hierarchy.md", "utf8"); fs.writeFileSync("hierarchy.md", text.replace("- [ ] Check the package links", "  - [ ] Check the package links"))'
+pm todos hierarchy preview --file hierarchy.md --session hierarchy.json --json
+pm todos hierarchy apply --file hierarchy.md --session hierarchy.json --json
 ```
 
 Preview returns only relation changes and affected ancestors/descendants, capped
@@ -724,7 +717,7 @@ It schedules writes so every persisted intermediate graph is valid, including wh
 step refuses ownership or is interrupted. Orphans,
 ambiguous jumps, duplicate/unknown markers, deleted parents, cycles and stale
 history revisions return typed refusals with remedies. Preview does not write
-native items, history or journals. See [the worked example](docs/checklist-hierarchy.md)
+native items, history or journals. See [the worked example](https://github.com/unbraind/pm-todos/blob/main/docs/checklist-hierarchy.md)
 for SDK calls, limits, concurrency and retry semantics. These commands work
 without git; only the optional public-corpus validation script uses git to extract
 committed public input.

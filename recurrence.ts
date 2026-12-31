@@ -1,4 +1,4 @@
-import { todoExtensionFieldNames, withTodoWorkspace } from "./workspace.ts";
+import { todoExtensionFieldNames, validTodoApplyOptions, withTodoWorkspace } from "./workspace.ts";
 /** Explicit todo.txt recurrence adaptation; core owns storage, locks and lifecycle. */
 import { createHash } from "node:crypto";
 import {
@@ -274,7 +274,7 @@ async function execute(pmRoot: string, value: unknown, options?: TodoRecurrenceA
   catch { return refuse("invalid_input", "Pass a plain JSON object without throwing accessors or proxy traps."); }
   if ("ok" in input) return input;
   if (!input.dialect) return { ok: true, action: "disabled", created: 0, policy: POLICY };
-  if (options && (!input.expectedRevision || typeof options.author !== "string" || !/^[a-zA-Z0-9_-]{1,80}$/.test(options.author))) return refuse("invalid_input", "Apply needs a preview expectedRevision and a bounded author id.");
+  if (options && (!input.expectedRevision || !validTodoApplyOptions(options))) return refuse("invalid_input", "Apply needs a preview expectedRevision and a nonempty author of at most 160 characters.");
   try {
     return await withTodoWorkspace({ runWithActiveExtensions }, pmRoot, async () => {
       const settings = await readSettings(pmRoot);

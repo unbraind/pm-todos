@@ -1,4 +1,4 @@
-import { TODO_ITEM_FIELDS } from "./workspace.ts";
+import { resolveTodoCommandAuthor, TODO_ITEM_FIELDS } from "./workspace.ts";
 import { detailOptions, readItemDetails, readRowDetails, unreadDetails, writeRelations, type ItemDetails, type RowRelations } from "./item-details.ts";
 // pm-todos — Markdown TODO round-trip for pm-cli
 
@@ -3065,7 +3065,7 @@ export default defineExtension({
           if (error instanceof NotUtf8Error) throw new CommandError(`Cannot read session todo.txt: ${error.message}`, EXIT_CODE.USAGE);
           throw new CommandError("Cannot read session todo.txt; restore the editing file or export a new session.", EXIT_CODE.USAGE);
         }
-        const result = await applyTodoEditingSession(ctx.pm_root, session, text, { author: process.env.PM_AUTHOR ?? "pm-todos", dryRun: action === "preview" });
+        const result = await applyTodoEditingSession(ctx.pm_root, session, text, { author: await resolveTodoCommandAuthor(ctx), dryRun: action === "preview" });
         if (!result.ok) process.exitCode = EXIT_CODE.GENERIC_FAILURE;
         return result;
       },
@@ -3087,9 +3087,9 @@ export default defineExtension({
       async run(ctx: CommandHandlerContext) {
         if (!["preview", "apply"].includes(ctx.args[0])) throw new CommandError("Use pm todos recur preview|apply <id>; preview first and pass its --expected-revision to apply.", EXIT_CODE.USAGE);
         const input = { id: ctx.args[1], dialect: readStringOption(ctx.options, "dialect"), timezone: readStringOption(ctx.options, "timezone"), expectedRevision: readStringOption(ctx.options, "expected-revision", "expectedRevision"), expectedTargetRevision: readStringOption(ctx.options, "expected-target-revision", "expectedTargetRevision") };
-        const result = ctx.args[0] === "preview"
+        const result = ctx.args[0] === "preview" || input.dialect === undefined
           ? await previewTodoOccurrence(ctx.pm_root, input)
-          : await applyTodoOccurrence(ctx.pm_root, input, { author: process.env.PM_AUTHOR ?? "pm-todos" });
+          : await applyTodoOccurrence(ctx.pm_root, input, { author: await resolveTodoCommandAuthor(ctx) });
         if (!result.ok) process.exitCode = EXIT_CODE.GENERIC_FAILURE;
         return result;
       },
