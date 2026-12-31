@@ -15,7 +15,7 @@ import {
   getActiveExtensionRegistrations, normalizeItemId, readSettings, resolveItemTypeRegistry, resolveRuntimeFieldRegistry, resolveRuntimeStatusRegistry, SETTINGS_DEFAULTS, statusIsTerminal,
   type RuntimeFieldRegistry, type RuntimeStatusRegistry, type PmCreateActionOptions, type PmUpdateActionOptions,
 } from "@unbrained/pm-cli/sdk";
-import { readFileSync, writeFileSync, readdirSync, statSync, existsSync, openSync, closeSync, unlinkSync } from "node:fs";
+import { writeFileSync, readdirSync, statSync, existsSync, openSync, closeSync, unlinkSync } from "node:fs";
 import { basename, isAbsolute, resolve, join, relative, sep } from "node:path";
 
 
@@ -30,6 +30,7 @@ import { runTodoSourceCommand } from "./source-session-command.ts";
 import { exportTodoEditingSession, applyTodoEditingSession } from "./sessions.ts";
 export * from "./watcher.ts";
 import { runTodoWatchCommand } from "./watcher.ts";
+import { NotUtf8Error, readUtf8 } from "./utf8.ts";
 
 // ---------------------------------------------------------------------------
 // Error contract
@@ -1817,7 +1818,7 @@ export function validateTodoFile(
 /** Read a TODO file and translate I/O errors into the command's existing exit codes. */
 function readTodoFile(path: string, failure: string, resolvePath = false): string {
   try {
-    return readFileSync(resolvePath ? resolve(path) : path, "utf-8");
+    return readUtf8(resolvePath ? resolve(path) : path);
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     const exitCode = /ENOENT|no such file/i.test(msg) ? EXIT_CODE.NOT_FOUND : EXIT_CODE.GENERIC_FAILURE;
@@ -3077,11 +3078,14 @@ export default defineExtension({
           return { ok: true, exported: result.session.entries.length, digest: result.session.digest };
         }
         let session: unknown;
-        try { session = JSON.parse(readFileSync(sidecar, "utf8")); }
+        try { session = JSON.parse(readUtf8(sidecar)); }
         catch { throw new CommandError("Cannot read session JSON; export a new baseline sidecar.", EXIT_CODE.USAGE); }
         let text: string;
-        try { text = readFileSync(file, "utf8"); }
-        catch { throw new CommandError("Cannot read session todo.txt; restore the editing file or export a new session.", EXIT_CODE.USAGE); }
+        try { text = readUtf8(file); }
+        catch (error) {
+          if (error instanceof NotUtf8Error) throw new CommandError(`Cannot read session todo.txt: ${error.message}`, EXIT_CODE.USAGE);
+          throw new CommandError("Cannot read session todo.txt; restore the editing file or export a new session.", EXIT_CODE.USAGE);
+        }
         const result = await applyTodoEditingSession(ctx.pm_root, session, text, { author: process.env.PM_AUTHOR ?? "pm-todos", dryRun: action === "preview" });
         if (!result.ok) process.exitCode = EXIT_CODE.GENERIC_FAILURE;
         return result;

@@ -64,6 +64,9 @@ GitHub workflows need their normal repository/tool credentials.
 | `pm todos context` | Read the current context. |
 | `pm todos sync <file>` | Import and write items back to the file. |
 
+All commands read UTF-8 files, with or without a byte order mark. A file in another encoding, such as Latin-1 or
+UTF-16, is refused before anything is written: save it as UTF-8 and run the command again.
+
 ### `pm todos import <file>`
 
 Parse a markdown file for `- [ ]` and `- [x]` checkboxes and create pm items.

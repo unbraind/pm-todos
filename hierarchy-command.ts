@@ -1,8 +1,9 @@
 /** Filesystem transport for revision-bound checklist repair sessions. */
-import { constants, closeSync, fstatSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { constants, closeSync, fstatSync, openSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { CommandHandlerContext } from "@unbrained/pm-cli/sdk/authoring";
 import { applyTodoHierarchy, exportTodoHierarchy, TodoHierarchyError, type TodoHierarchyRelation } from "./hierarchy.ts";
+import { NotUtf8Error, readUtf8 } from "./utf8.ts";
 
 /** Read bounded regular files without blocking on FIFOs or following final symlinks. */
 function read(path: string, limit: number): string {
@@ -10,7 +11,7 @@ function read(path: string, limit: number): string {
   try {
     const info = fstatSync(fd);
     if (!info.isFile() || info.size > limit) throw new Error();
-    const text = readFileSync(fd, "utf8");
+    const text = readUtf8(fd);
     if (Buffer.byteLength(text) > limit) throw new Error();
     return text;
   } finally { closeSync(fd); }
@@ -37,6 +38,7 @@ export async function runTodoHierarchyCommand(ctx: CommandHandlerContext): Promi
   } catch (error) {
     process.exitCode = 1;
     if (error instanceof TodoHierarchyError) return { ok: false, refusals: [error.detail] };
+    if (error instanceof NotUtf8Error) return { ok: false, refusals: [{ code: "invalid_input", remedy: NotUtf8Error.remedy }] };
     return { ok: false, refusals: [{ code: "invalid_input", remedy: "Use todos hierarchy export --selection ids.json --file checklist.md --session hierarchy.json [--relation parent|blocked_by]; preview/apply use the two distinct regular files. Export requires fresh filenames. Inspect retained partial files before retrying." }] };
   }
 }
