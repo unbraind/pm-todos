@@ -6,17 +6,17 @@ pm-todos lets [pm-cli](https://github.com/unbraind/pm-cli) users import, export 
 
 ## Installation
 
-Open a new terminal for the demo with pm and Node.js installed. The setup clears `PM_PATH` and `PM_AUTHOR` in that terminal only. Keep using that terminal after setup succeeds.
+You need pm and Node.js. Open a new terminal in a folder outside any pm project and any Git repository, and use it for
+every block. The demo works as `agent-a`, so the first line drops your own pm settings in this terminal only.
 
 ```bash
-unset PM_PATH PM_AUTHOR &&
-  demo_dir=$(node -p 'require("node:fs").mkdtempSync("pm-todos-demo-")') &&
-  cd "$demo_dir" &&
-  pm init release-demo --defaults --agent-guidance skip --author agent-a &&
-  pm package install npm:pm-todos --project || exit
+unset PM_PATH PM_AUTHOR
+mkdir pm-todos-demo && cd pm-todos-demo &&
+  pm init release-demo --author agent-a --defaults --agent-guidance skip &&
+  pm package install npm:pm-todos --project
 ```
 
-To repeat the guide, start again with setup, which creates a new folder for the files used in later blocks.
+To repeat the guide, delete the `pm-todos-demo` folder it made, open a new terminal and start again with this block.
 
 In an existing project, run only the install command. For a global install, use
 `pm package install npm:pm-todos --global`. The `npm:` prefix selects the compiled registry package.

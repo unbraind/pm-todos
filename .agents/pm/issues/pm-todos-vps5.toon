@@ -2,12 +2,17 @@ id: pm-todos-vps5
 title: Make the npm README runnable end to end
 description: "Run the published README in a fresh tracker, repair reproducible package defects, and make the examples a copyable workflow with working npm documentation links."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags: []
 created_at: "2026-12-31T11:20:06.660Z"
-updated_at: "2026-12-31T14:10:51.112Z"
+updated_at: "2026-12-31T14:35:54.298Z"
+closed_at: "2026-12-31T14:35:54.280Z"
+completed_at: "2026-12-31T14:35:54.280Z"
 author: codex-sol
+resolution: "One simple setup, IDs taken from pm, real pm commands throughout."
+expected_result: A new user can copy the commands one after the other.
+actual_result: "Walk with the packed build and without an author in the shell: 0 failures, last block 16."
 comments[9]{created_at,author,text}:
   "2026-12-31T11:20:39.614Z",codex-sol,"Started a 300-second published README walk. I will classify each failure, reuse one scratch project and verify the edited text against the published and packed packages."
   "2026-12-31T11:23:31.043Z",codex-sol,"The published walkthrough reports 30 failed commands and stops at the recurrence placeholder. Missing imports leave the tracker empty, so export reports zero and leaves output files untouched. The revised walkthrough creates input first, uses exported files for later commands, and keeps continuous watching as an interactive option."
@@ -24,4 +29,5 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   "npm run build && npm run build:test && node --test --test-concurrency=2 test/coverage-commands.test.ts test/recurrence.test.ts test/watcher.test.ts test/hierarchy.test.ts test/utf8.test.ts",project,codex-sol,"2026-12-31T11:23:45.386Z",local_mutation,docs/readme-walk
 docs[1]{path,scope}:
   README.md,project
+close_reason: Every shell block of the README runs in a fresh demo project; the walk went from 30 failures to none.
 body: ""

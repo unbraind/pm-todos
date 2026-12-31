@@ -12,6 +12,8 @@ type AuthorCase = { label: string; expected: string; project?: string; env?: str
 
 const authors: readonly AuthorCase[] = [
   { label: "project default", project: "project-agent", expected: "project-agent" },
+  { label: "project default of a harness", project: "harness:codex", expected: "harness:codex" },
+  { label: "project default with a host name", project: "dev@build-host", expected: "dev@build-host" },
   { label: "package fallback", expected: "pm-todos" },
   { label: "environment over project", project: "project-agent", env: "env-agent", expected: "env-agent" },
   { label: "host over environment", project: "project-agent", env: "env-agent", host: "host-agent", expected: "host-agent" },
@@ -60,7 +62,8 @@ for (const author of authors) {
   });
 }
 
-for (const author of authors.slice(0, 2)) {
+// The order of the sources is one function, tested above. Here every command proves that it uses that function.
+for (const author of authors.filter(row => row.env === undefined)) {
   test(`hierarchy apply writes the ${author.label} to native history`, async t => {
     const f = await fixture(t, author), parent = await f.seed("Parent row"), child = await f.seed("Child row");
     const file = join(f.root, "rows.md"), session = join(f.root, "hierarchy.json"), selection = join(f.root, "selection.json");
