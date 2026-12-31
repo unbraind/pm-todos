@@ -1,0 +1,32 @@
+id: pm-todos-hidden-coverage-gaps
+title: "Name a short item id as the reason instead of a damaged history, and test or remove 39 places that no test ran"
+description: "39 places in sessions.ts, source-session-command.ts, source-sessions.ts and watcher.ts ran in no test process, although the coverage gate passed: Node can hide such branches when it merges the coverage of child processes. One of them was a real defect: a source selection with a short or differently cased item id was refused as a damaged history, because the check of the id came after the read of the history file. This item covers these 39 places only. The measurement still reports 129 other places in the package."
+type: Issue
+status: closed
+priority: 2
+tags[3]: coverage,quality,sources
+created_at: "2026-12-30T23:31:59.123Z"
+updated_at: "2026-12-31T00:16:13.932Z"
+closed_at: "2026-12-31T00:16:13.913Z"
+completed_at: "2026-12-31T00:16:13.913Z"
+author: claude-agent
+acceptance_criteria: "Each of the 39 places is removed because it cannot happen, fixed, or covered by a test that fails without it; no existing test expectation changes; the measurement of the raw coverage files no longer names any of the 39"
+resolution: "Tests for the reachable spots of the list, removal of those that cannot run, and the right refusal for a short or differently cased item id."
+expected_result: None of the 39 listed spots appears in the measurement any more.
+actual_result: The measurement passes the gate and names none of the 39; it names 129 others.
+comments[2]{created_at,author,text}:
+  "2026-12-30T23:34:43.097Z",claude-agent,"Decisions for the 39 places.\n\nFixed (source-sessions.ts:300): the check for a complete item id came after the read of the history file. The SDK finds an item by its short or differently cased id too, but the history file has only the complete one, so the refusal said \"invalid_history: preserve the damaged history\". The check now follows the read of the item, and the refusal says \"Select canonical complete item ids.\"\n\nRemoved, because it cannot happen:\n- The three \"unreachable\" errors and the unknown-action error (189, 285, 345, 170): the action is a constant of this module. request() now has one signature per action.\n- The rethrow of an unknown error in the export loop (309): snapshot() and the serializer call turn every failure into a TodoSourceError.\n- The check of the receipt counts (329): every count is a length of an array that request() bounds to 32 files and 1000 rows. The document no longer promises that check.\n- The equal case in the order of the files (353): request() refuses a file name that comes twice.\n- The early return under the lease (386): plan() refuses every revision but the exported ones and those of this transaction, so either the changes are still open or their history exists.\n- The second default for pollMs (watcher.ts:198): poll() refuses an invalid configuration before the first wait.\n\nTested: all other places, through the public functions and the registered command on real scratch trackers. sdk_unavailable stays: pm CLI 2026.10.22 exports every name that the package imports, but not acquireLockLease.\n\nFound and not fixed here: a file that is not UTF-8 (pm-todos-source-not-utf8).\n"
+  "2026-12-31T00:12:29.003Z",claude-agent,"Measurement of the raw coverage files after this change: the gate passed (gate=0, 819 seconds, 570 raw files) and none of the 39 places is reported any more. It is not at zero: 129 other places remain, which were missing in the list because the list had been cut to its last 39 lines. They are in index.ts (51), hierarchy.ts (19), recurrence.ts (19), scripts (28), sessions.ts (6), directory-scope.ts (3) and hierarchy-command.ts (3), and they are work for a later change.\n"
+files[8]{path,scope}:
+  docs/source-editing-sessions.md,project
+  source-sessions.ts,project
+  test/sessions.test.ts,project
+  test/source-recovery.test.ts,project
+  test/source-sdk.test.ts,project
+  test/source-sessions.test.ts,project
+  test/watcher-timing.test.ts,project
+  watcher.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test test/source-sdk.test.ts test/watcher-timing.test.ts test/source-recovery.test.ts test/source-sessions.test.ts test/sessions.test.ts,project,claude-agent,"2026-12-30T23:34:34.809Z",local_mutation,test/hidden-coverage-gaps
+close_reason: The 39 listed spots are tested or removed; gate=0 with 528 passing tests. 129 other spots remain and are listed in the companion.
+body: ""
