@@ -28,7 +28,7 @@ async function fixture(t: TestContext) {
 test("import, sync and validate refuse other encodings and keep the file and the tracker", async (t) => {
   const { root, pmRoot, harness, state } = await fixture(t);
   const before = await state();
-  for (const [name, bytes] of [["latin.md", latin1("- [ ] Größe\n")], ["utf16.md", utf16("- [ ] Größe\n")]] as const) {
+  for (const [name, bytes] of [["latin.md", latin1("- [ ] Größe\n")], ["utf16.md", utf16("- [ ] Größe\n")], ["unmarked.md", Buffer.from("- [ ] Plain letters\n", "utf16le")]] as const) {
     const file = join(root, name);
     writeFileSync(file, bytes);
     for (const command of ["todos import", "todos sync", "todos validate"]) {
@@ -57,7 +57,7 @@ test("a second file in another encoding stops the import before the first is wri
 
 test("UTF-8 files keep every letter, with and without a byte order mark", async (t) => {
   const { root, pmRoot, harness, state } = await fixture(t);
-  for (const [name, text] of [["plain.md", "- [ ] Maß € 漢字 🌱\n"], ["mark.md", "\uFEFF# Liste\n\n- [ ] Übung nach der Marke\n"]] as const) {
+  for (const [name, text] of [["plain.md", "- [ ] Maß € 漢字 🌱\n"], ["mark.md", "\uFEFF- [ ] Übung nach der Marke\n"]] as const) {
     writeFileSync(join(root, name), text);
     await harness.runCommand({ command: "todos import", args: [join(root, name)], pmRoot });
   }
@@ -72,16 +72,24 @@ test("the session commands refuse an edited file and a sidecar in another encodi
   /** Put one Latin-1 letter at the end of a file and return how to take it back. */
   const damage = (file: string) => { const bytes = readFileSync(file); writeFileSync(file, Buffer.concat([bytes, latin1("ß")])); return () => writeFileSync(file, bytes); };
 
+  /** Put a byte order mark in front of a file, as some Windows editors do. */
+  const mark = (file: string) => writeFileSync(file, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), readFileSync(file)]));
+
   const session = { file: path("s.txt"), session: path("s.json") };
   await harness.runCommand({ command: "todos session", args: ["export"], options: session, pmRoot });
-  let restore = damage(session.file);
-  for (const action of ["preview", "apply"]) {
-    await assert.rejects(harness.runCommand({ command: "todos session", args: [action], options: session, pmRoot }), { message: `Cannot read session todo.txt: the file is not UTF-8 text. ${remedy}` });
+  let restore = () => {};
+  for (const [file, name] of [[session.file, "todo.txt"], [session.session, "JSON"]]) {
+    restore = damage(file);
+    for (const action of ["preview", "apply"]) {
+      await assert.rejects(harness.runCommand({ command: "todos session", args: [action], options: session, pmRoot }), { message: `Cannot read session ${name}: the file is not UTF-8 text. ${remedy}` });
+    }
+    restore();
   }
-  restore();
+  mark(session.file); mark(session.session);
   assert.equal(((await harness.runCommand({ command: "todos session", args: ["preview"], options: session, pmRoot })).result as { ok: boolean }).ok, true);
 
   writeFileSync(path("ids.json"), JSON.stringify([id]));
+  mark(path("ids.json"));
   const hierarchy = { file: path("h.md"), session: path("h.json"), selection: path("ids.json") };
   await harness.runCommand({ command: "todos hierarchy", args: ["export"], options: hierarchy, pmRoot });
   for (const file of [hierarchy.file, hierarchy.session]) {
@@ -92,13 +100,22 @@ test("the session commands refuse an edited file and a sidecar in another encodi
     }
     restore();
   }
+  mark(hierarchy.file); mark(hierarchy.session);
+  const preview = (await harness.runCommand({ command: "todos hierarchy", args: ["preview"], options: { file: hierarchy.file, session: hierarchy.session }, pmRoot })).result as { ok: boolean };
+  assert.equal(preview.ok, true, JSON.stringify(preview));
 
   writeFileSync(path("sources.json"), JSON.stringify({ sources: [{ file: "work.txt", ids: [id] }] }));
+  mark(path("sources.json"));
   const sources = { manifest: path("m.json"), directory: root };
   const exported = (await harness.runCommand({ command: "todos sources", args: ["export"], options: { ...sources, selection: path("sources.json") }, pmRoot })).result as { ok: boolean };
   assert.equal(exported.ok, true, JSON.stringify(exported));
   restore = damage(path("work.txt"));
   for (const action of ["preview", "apply"]) assert.deepEqual((await harness.runCommand({ command: "todos sources", args: [action], options: sources, pmRoot })).result, refused);
   restore();
+  const previewSources = async () => (await harness.runCommand({ command: "todos sources", args: ["preview"], options: sources, pmRoot })).result as { ok: boolean };
+  const unmarked = await previewSources();
+  assert.equal(unmarked.ok, true, JSON.stringify(unmarked));
+  mark(path("work.txt")); mark(sources.manifest);
+  assert.deepEqual(await previewSources(), unmarked);
   assert.deepEqual(await state(), before);
 });

@@ -3079,7 +3079,10 @@ export default defineExtension({
         }
         let session: unknown;
         try { session = JSON.parse(readUtf8(sidecar)); }
-        catch { throw new CommandError("Cannot read session JSON; export a new baseline sidecar.", EXIT_CODE.USAGE); }
+        catch (error) {
+          if (error instanceof NotUtf8Error) throw new CommandError(`Cannot read session JSON: ${error.message}`, EXIT_CODE.USAGE);
+          throw new CommandError("Cannot read session JSON; export a new baseline sidecar.", EXIT_CODE.USAGE);
+        }
         let text: string;
         try { text = readUtf8(file); }
         catch (error) {
