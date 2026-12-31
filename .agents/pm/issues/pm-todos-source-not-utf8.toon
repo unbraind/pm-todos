@@ -2,11 +2,26 @@ id: pm-todos-source-not-utf8
 title: An edited todo.txt file that is not UTF-8 replaces letters in the tracker without a word
 description: "The commands todos sources preview/apply and todos session apply read the edited file with readFileSync(path, 'utf8'), which turns every invalid byte into U+FFFD. A file that an editor saved as Latin-1 is accepted: the title 'Größe' arrives in the tracker as 'Gr', two replacement characters and 'e', and the receipt says ok. todos watch already refuses such a file, because it decodes with TextDecoder('utf-8', { fatal: true })."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[3]: data-loss,encoding,todo-txt
 created_at: "2026-12-30T23:32:00.647Z"
-updated_at: "2026-12-30T23:32:07.994Z"
+updated_at: "2026-12-31T00:40:58.333Z"
+closed_at: "2026-12-31T00:40:58.218Z"
+completed_at: "2026-12-31T00:40:58.218Z"
 author: claude-agent
 acceptance_criteria: sources preview/apply and session preview/apply refuse a file with invalid UTF-8 with a typed refusal and a remedy and write nothing; valid UTF-8 with and without a byte order mark works as before; todos import is checked for the same loss
+resolution: "New reader readUtf8 for import, sync, validate and the three session commands, with a refusal that says what to do."
+expected_result: A Latin-1 or UTF-16 file is refused; the file and the tracker stay as they were; UTF-8 with and without a byte order mark works.
+actual_result: Four new tests cover it; three of them fail without the change.
+comments[1]{created_at,author,text}:
+  "2026-12-31T00:40:55.052Z",claude-orchestrator,"todos import, sync and validate had the same defect. sync was the worst: it wrote the replaced letters back into the file of the user."
+files[6]{path,scope}:
+  hierarchy-command.ts,project
+  index.ts,project
+  README.md,project
+  source-session-command.ts,project
+  test/utf8.test.ts,project
+  utf8.ts,project
+close_reason: Every command reads files with one strict UTF-8 reader and refuses other encodings before it writes.
 body: ""
