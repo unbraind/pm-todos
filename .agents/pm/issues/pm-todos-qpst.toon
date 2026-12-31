@@ -6,7 +6,7 @@ status: in_progress
 priority: 1
 tags: []
 created_at: "2026-07-26T15:23:35.470Z"
-updated_at: "2026-12-31T05:59:19.533Z"
+updated_at: "2026-12-31T06:00:38.864Z"
 assignee: codex-agent
 claim_principal: codex-agent
 author: codex
@@ -19,12 +19,15 @@ expected_result: All maintained TypeScript source is behaviorally exercised and 
 actual_result: "Current measured configured baseline on 2026-08-21 after secure host-owned CLI resolution is 68.69 percent lines, 86.84 percent branches, and 75.86 percent functions for index.ts. The integration and packed acceptances run separately and remain mandatory in release:check; CI now invokes that complete release gate. The configured gate measures only index.ts; scripts/coverage-gate.ts, scripts/docstring-gate.ts, scripts/update-release-version.ts, scripts/accept-packed.ts, scripts/accept-canonical-reader.ts, and scripts/prepare-merge-driver.mjs are executable tooling outside coverage. The repository has no ESLint, jscpd, Semgrep, Trivy, or Codecov configuration. No actual TypeScript any annotations were found by the scoped syntax scan. This item remains an independent merge/publication blocker."
 component: testing
 customer_impact: "Untested command, importer, exporter, and failure branches can regress without blocking a release."
-comments[2]{created_at,author,text}:
+comments[3]{created_at,author,text}:
   "2026-12-31T05:57:41.807Z",codex-agent,Second raw-coverage pass after PR 313. This change targets the 101 reported package-source ranges and leaves the 28 script ranges for a follow-up. Preserve public behavior and verify reachable guards with behavioral mutations.
   "2026-12-31T05:59:19.533Z",codex-agent,"Sessions: plan rejects duplicate or unknown ids before producing a patch, and the same parser already validated normalization input. Removed the redundant fallbacks. Old and new key comparators agreed on 1000 randomized objects. Removing the unmarked-row guard threw on unmarked text; dropping fallback preservation failed the invalid-date assertion. Restored test passes; full session file passes 17 tests."
+  "2026-12-31T06:00:38.863Z",codex-agent,"Directory scope: seven tests pass. Dropping the required-open-flags guard or descriptor identity guard caused a missing refusal; replacing the alternate descriptor view changed the returned path. Restored all three lines."
 notes[1]{created_at,author,text}:
   "2026-08-21T09:16:39.479Z",codex,Ninth-tranche quality audit separates a passing configured ratchet from the mandatory all-source 100/100/100/100 claim. The latter is not met and must not be implied by CI green status.
-files[9]:
+files[11]:
+  - path: directory-scope.ts
+    scope: project
   - path: index.ts
     scope: project
     note: Configured runtime source coverage target
@@ -48,9 +51,11 @@ files[9]:
     note: Executable tooling outside configured coverage
   - path: sessions.ts
     scope: project
+  - path: test/directory-scope.test.ts
+    scope: project
   - path: test/sessions.test.ts
     scope: project
-tests[3]:
+tests[4]:
   - command: NPM_CONFIG_USERCONFIG=/dev/null npx --yes c8@12.0.0 --all --include=dist/index.js --reporter=text node --test dist-test/*.js
     scope: project
     timeout_seconds: 120
@@ -64,6 +69,13 @@ tests[3]:
     provenance:
       author: codex-agent
       created_at: "2026-12-31T05:59:17.825Z"
+      source_kind: local_mutation
+      source_ref: test/hidden-coverage-gaps-2
+  - command: PM_TELEMETRY_DISABLED=1 PM_SENTRY_DISABLED=1 PM_TEST_DEPTH=quick node --test --test-concurrency=2 test/directory-scope.test.ts
+    scope: project
+    provenance:
+      author: codex-agent
+      created_at: "2026-12-31T06:00:36.206Z"
       source_kind: local_mutation
       source_ref: test/hidden-coverage-gaps-2
 body: "Do not ignore source paths, lower thresholds, use vacuous assertions, or duplicate artificial tests merely to satisfy counters. Exercise public behavior and real SDK-host dispatch where applicable."
