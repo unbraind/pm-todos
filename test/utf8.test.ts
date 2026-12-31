@@ -28,7 +28,8 @@ async function fixture(t: TestContext) {
 test("import, sync and validate refuse other encodings and keep the file and the tracker", async (t) => {
   const { root, pmRoot, harness, state } = await fixture(t);
   const before = await state();
-  for (const [name, bytes] of [["latin.md", latin1("- [ ] Größe\n")], ["utf16.md", utf16("- [ ] Größe\n")], ["unmarked.md", Buffer.from("- [ ] Plain letters\n", "utf16le")]] as const) {
+  for (const [name, bytes] of [["latin.md", latin1("- [ ] Größe\n")], ["utf16.md", utf16("- [ ] Größe\n")], ["unmarked.md", Buffer.from("- [ ] Plain letters\n", "utf16le")],
+    ["chance.md", Buffer.from("- [ ] 你好世界你好世界\n", "utf16le")], ["big-endian.md", Buffer.from("- [ ] 你好世界\n", "utf16le").swap16()]] as const) {
     const file = join(root, name);
     writeFileSync(file, bytes);
     for (const command of ["todos import", "todos sync", "todos validate"]) {
