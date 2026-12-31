@@ -826,8 +826,11 @@ test("fidelity imports clear an old priority and preserve author-added section t
   assertImportedRows(await harness.runImporter({ importer: "todos", args: [file], options, pmRoot: tracker }), 1);
   assert.equal(listItems()[0]?.priority, 2);
   const sections = tempFile("gap-section.md", "<!-- Exported from pm-cli -->\n\n## Open\n- [ ] Existing heading\n\n## Inbox\n- [ ] User heading\n");
-  await harness.runImporter({ importer: "todos", args: [sections], pmRoot: tracker });
+  const imported = await harness.runImporter({ importer: "todos", args: [sections], pmRoot: tracker });
+  assertImportedRows(imported, 2);
   const items = listItems();
   assert.ok(items.find(item => item.title === "User heading")?.tags?.includes("inbox"));
-  assert.equal(items.find(item => item.title === "Existing heading")?.tags?.includes("open") ?? false, false);
+  const existing = items.find(item => item.title === "Existing heading");
+  assert.ok(existing);
+  assert.equal(existing.tags?.includes("open") ?? false, false);
 });

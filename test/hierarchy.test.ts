@@ -515,6 +515,12 @@ test("hierarchy export limits selection bytes and retains typed refusals", async
 
 test("sidecar parsing rejects extra fields, hidden positions, invalid headers and invalid revisions", async t => {
   const f = await fixture(t, 2), { session } = await checkout(f.pmRoot, f.ids);
+  for (const invalidId of [42, "invalid id", "x".repeat(161)]) {
+    await assert.rejects(checkout(f.pmRoot, [invalidId]), { detail: {
+      code: "invalid_input",
+      remedy: "Use 1..1000 unique marked rows, a version 1 sidecar, dense arrays and at most 1 MiB of Markdown.",
+    } });
+  }
   const hidden = Object.defineProperty([...session.rows], "0", { enumerable: false });
   const concealed = Object.defineProperty({ ...session }, "rows", { enumerable: false });
   const row = { ...session.rows[0], revision: "invalid" };

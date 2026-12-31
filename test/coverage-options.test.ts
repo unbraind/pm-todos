@@ -214,7 +214,7 @@ test("grouping places an unassigned bucket last and upsert excludes incomplete i
   assert.deepEqual(groupItems(items, "sprint").map(group => group.heading), ["S1", "S2", "(unassigned)"]);
   const index = buildExistingTodoIndex(items);
   assert.deepEqual([...index.byId.keys()], ["first", "last"]);
-  assert.equal(index.bySig.has("unassigned"), false);
+  assert.deepEqual([...index.bySig.values()].flat().map(row => row.pmId), ["first", "last"]);
 });
 
 test("file preflight retains the reason when a read throws a string", t => {
