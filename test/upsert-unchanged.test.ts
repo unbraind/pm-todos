@@ -30,6 +30,12 @@ async function project(t: TestContext) {
   };
 }
 
+/** Change rows of a JSON Lines file by the id of their item. */
+function editRows(file: string, edits: Record<string, object>) {
+  const rows = readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { id: string });
+  writeFileSync(file, rows.map((row) => JSON.stringify({ ...row, ...edits[row.id] })).join("\n"));
+}
+
 for (const format of ["markdown", "checkbox", "jsonl"]) test(`--upsert of an unchanged ${format} list writes nothing`, async (t) => {
   const { file, said, items, save, load, shed, roof } = await project(t);
   await save(format);
@@ -62,13 +68,27 @@ test("a day in a JSON Lines row is an edit of a deadline with a time", async (t)
   writeFileSync(file, readFileSync(file, "utf8").replace("2027-05-01T17:30:00.000Z", "2027-05-01"));
   await load("jsonl");
   assert.equal((await items()).find(({ id }) => id === shed)?.deadline, "2027-05-01T00:00:00.000Z");
+  // That day is stored as its midnight, so the same file changes nothing any more.
+  const updates = t.mock.method(PmClient.prototype, "update");
+  await load("jsonl");
+  assert.equal(updates.mock.callCount(), 0);
+});
+
+test("a row of which something was left out is not counted as up to date", async (t) => {
+  const { file, said, save, load, roof, wall } = await project(t);
+  await save("jsonl");
+  // A parent that no item stands for, and a value that is no text.
+  editRows(file, { [wall]: { parent: "demo-nowhere" }, [roof]: { goal: {} } });
+  const result = await load("jsonl") as { updated: number; left_out?: string[] };
+  assert.equal(result.updated, 3);
+  assert.equal(result.left_out?.length, 2, JSON.stringify(result.left_out));
+  assert.ok(said.some((line) => line.includes("updated 3 (1 already up to date)")), said.join("\n"));
 });
 
 test("an item that only gets another parent is not counted as up to date", async (t) => {
   const { file, said, items, save, load, shed, roof, wall } = await project(t);
   await save("jsonl");
-  const rows = readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { id: string; parent?: string });
-  writeFileSync(file, rows.map((row) => JSON.stringify(row.id === wall ? { ...row, parent: shed } : row)).join("\n"));
+  editRows(file, { [wall]: { parent: shed } });
   await load("jsonl");
   const parents = new Map((await items()).map(({ id, parent }) => [id, parent]));
   assert.deepEqual([parents.get(wall), parents.get(roof)], [shed, shed]);
@@ -82,7 +102,7 @@ test("an update changes nothing only when every option is known and its value is
     { unset: ["deadline", "todos_todotxt"] }, { field: ['todos_kv={"rec":"1w"}', "todos_creation_date=2027-01-01"] },
   ]) assert.ok(updateChangesNothing(update, item), JSON.stringify(update));
   for (const update of [
-    { title: "wall" }, { type: "Task" }, { priority: "2" }, { tags: "garden" }, { addTags: ["wood"] }, { description: "New" }, { status: "open" }, { closeReason: "Done" }, { deadline: "2027-05-01" },
+    { title: "wall" }, { type: "Task" }, { priority: "2" }, { tags: "garden" }, { addTags: ["wood"] }, { description: "New" }, { status: "open" }, { closeReason: "Done" }, { deadline: "2027-05-01" }, { deadline: "+3d" },
     { unset: ["sprint"] }, { unset: ["goal"] }, { field: ["todos_kv={}"] }, { field: ["todos_source_id=x-1"] }, { body: "Text" },
   ]) assert.ok(!updateChangesNothing(update, item), JSON.stringify(update));
   const bare = { id: "demo-2", title: "Bare", status: "open" } as PmItem;

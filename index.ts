@@ -2250,7 +2250,7 @@ export interface ExistingTodoItem {
 }
 
 /** Fields that an update carries in the form in which the item stores them. */
-const PLAIN_FIELDS = ["title", "description", "priority", "deadline", "assignee", "sprint"] as const;
+const PLAIN_FIELDS = ["title", "description", "priority", "assignee", "sprint"] as const;
 /** Fields that `unset` can name and that the complete list of items always carries. */
 const CLEARABLE_FIELDS = new Set(["assignee", "deadline", "sprint", "todos_kv", "todos_todotxt", "todos_creation_date", "todos_completion_date"]);
 
@@ -2274,6 +2274,8 @@ export function updateChangesNothing(update: PmUpdateActionOptions, item: PmItem
     field: (value) => (value as string[]).every((entry) => text(stored[entry.slice(0, entry.indexOf("="))]) === entry.slice(entry.indexOf("=") + 1)),
   };
   for (const field of PLAIN_FIELDS) known[field] = (value) => String(value) === String(stored[field] ?? "");
+  // pm stores a day as its midnight.
+  known.deadline = (value) => Date.parse(String(value)) === Date.parse(item.deadline ?? "");
   return Object.entries(update).every(([option, value]) => value === undefined || known[option as keyof PmUpdateActionOptions]?.(value) === true);
 }
 
@@ -2533,7 +2535,9 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
   let imported = 0;
   let skipped = 0;
   let updated = 0;
-  const unchanged = new Set<string>();
+  // Items without a write by the place of their row, and the rows of which the tracker did not take everything.
+  const unchanged = new Map<string, string>();
+  const incomplete = new Set<string>();
   const previews: Array<Record<string, unknown>> = [];
   // Every source line whose pm create/update failed. A non-empty array is the
   // signal that the import was partial and the tracker/file now disagree; the
@@ -2554,6 +2558,7 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
     const line = `${location}: ${what} was not written: ${reason}`;
     console.error(line);
     leftOut.push(line);
+    incomplete.add(location);
   };
   // The item of each id in the files, and the rows whose relations follow once every row has its item.
   const written = new Map<string, string>();
@@ -2775,7 +2780,7 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
           if (todojsonTodoId !== undefined && shouldRefreshTodojsonDescription(existing.description, todojsonTodoId)) {
             update.description = todojsonDescription;
           }
-          if (updateChangesNothing(update, existing.stored)) unchanged.add(existing.pmId);
+          if (updateChangesNothing(update, existing.stored)) unchanged.set(location, existing.pmId);
           else await opts.client.update(existing.pmId, update);
           itemId = existing.pmId;
           existing.status = status;
@@ -2843,12 +2848,15 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
       const items = findTodoItems(known, opts.idPrefix, { id: name });
       return items.length === 1 ? items[0]!.pmId : undefined;
     };
-    const client: Pick<PmClient, "update"> = { update: (id, options) => { unchanged.delete(id); return opts.client.update(id, options); } };
+    const client: Pick<PmClient, "update"> = { update: (id, options) => {
+      for (const [place, item] of unchanged) if (item === id) unchanged.delete(place);
+      return opts.client.update(id, options);
+    } };
     await writeRelations(opts.dryRun ? undefined : client, related, { rows: written, find },
       ({ location }, what, why) => leaveOut(location, what, why));
   }
 
-  return { imported, skipped, updated, unchanged: unchanged.size, dropped, leftOut, previews: opts.dryRun ? previews : undefined };
+  return { imported, skipped, updated, unchanged: [...unchanged.keys()].filter((place) => !incomplete.has(place)).length, dropped, leftOut, previews: opts.dryRun ? previews : undefined };
 }
 
 // ---------------------------------------------------------------------------
