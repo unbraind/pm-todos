@@ -105,6 +105,9 @@ test("an update changes nothing only when every option is known and its value is
     { title: "wall" }, { type: "Task" }, { priority: "2" }, { tags: "garden" }, { addTags: ["wood"] }, { description: "New" }, { status: "open" }, { closeReason: "Done" }, { deadline: "2027-05-01" }, { deadline: "+3d" },
     { unset: ["sprint"] }, { unset: ["goal"] }, { field: ["todos_kv={}"] }, { field: ["todos_source_id=x-1"] }, { body: "Text" },
   ]) assert.ok(!updateChangesNothing(update, item), JSON.stringify(update));
+  const due = { ...item, deadline: "2027-05-01T00:00:00.000Z" };
+  for (const deadline of ["2027-05-01", "2027-05-01T00:00:00.000Z"]) assert.ok(updateChangesNothing({ deadline }, due), deadline);
+  for (const deadline of ["2027-05-01 ", "2027-05-02", "2027-05-01T02:00:00+02:00"]) assert.ok(!updateChangesNothing({ deadline }, due), deadline);
   const bare = { id: "demo-2", title: "Bare", status: "open" } as PmItem;
   assert.ok(updateChangesNothing({ tags: "" }, bare));
   assert.ok(!updateChangesNothing({ tags: "" }, item));

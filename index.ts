@@ -2274,8 +2274,8 @@ export function updateChangesNothing(update: PmUpdateActionOptions, item: PmItem
     field: (value) => (value as string[]).every((entry) => text(stored[entry.slice(0, entry.indexOf("="))]) === entry.slice(entry.indexOf("=") + 1)),
   };
   for (const field of PLAIN_FIELDS) known[field] = (value) => String(value) === String(stored[field] ?? "");
-  // pm stores a day as its midnight.
-  known.deadline = (value) => Date.parse(String(value)) === Date.parse(item.deadline ?? "");
+  // pm stores a day as its midnight in UTC. Any other form is compared as it is.
+  known.deadline = (value) => String(value).replace(/^\d{4}-\d{2}-\d{2}$/, "$&T00:00:00.000Z") === item.deadline;
   return Object.entries(update).every(([option, value]) => value === undefined || known[option as keyof PmUpdateActionOptions]?.(value) === true);
 }
 
