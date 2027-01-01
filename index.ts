@@ -2268,7 +2268,7 @@ export function updateChangesNothing(update: PmUpdateActionOptions, item: PmItem
   const text = (value: unknown) => value === undefined ? undefined : typeof value === "string" ? value : JSON.stringify(value);
   const known: Partial<Record<keyof PmUpdateActionOptions, (value: unknown) => boolean>> = {
     type: (value) => String(value).toLowerCase() === item.type?.toLowerCase(),
-    tags: (value) => JSON.stringify(String(value).split(",").sort()) === JSON.stringify([...item.tags ?? []].sort()),
+    tags: (value) => JSON.stringify(String(value).split(",").filter(Boolean).sort()) === JSON.stringify([...item.tags ?? []].sort()),
     addTags: (value) => (value as string[]).every((tag) => item.tags?.includes(tag)),
     unset: (value) => (value as string[]).every((field) => CLEARABLE_FIELDS.has(field) && stored[field] === undefined),
     field: (value) => (value as string[]).every((entry) => text(stored[entry.slice(0, entry.indexOf("="))]) === entry.slice(entry.indexOf("=") + 1)),
@@ -2533,7 +2533,7 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
   let imported = 0;
   let skipped = 0;
   let updated = 0;
-  let unchanged = 0;
+  const unchanged = new Set<string>();
   const previews: Array<Record<string, unknown>> = [];
   // Every source line whose pm create/update failed. A non-empty array is the
   // signal that the import was partial and the tracker/file now disagree; the
@@ -2736,7 +2736,9 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
             if (added.length > 0) update.addTags = added;
           } else if (tags.length > 0 || todo.withoutTags || (opts.format === "todotxt" && opts.todoTxtMapping === "fidelity")) update.tags = tags.join(",");
           // A list names the day only. When it is the day that the export writes for the item, the item keeps its time.
-          if (todo.deadline && todo.deadline !== normalizeDeadlineDate(existing.stored?.deadline)) update.deadline = todo.deadline;
+          // JSON Lines have the time as well, so a day without one is an edit there.
+          const sameDay = opts.format !== "jsonl" && todo.deadline === normalizeDeadlineDate(existing.stored?.deadline);
+          if (todo.deadline && !sameDay) update.deadline = todo.deadline;
           if (opts.format === "jsonl") {
             if (todo.description !== undefined) update.description = todo.description;
             if (todo.assignee) update.assignee = todo.assignee;
@@ -2773,7 +2775,7 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
           if (todojsonTodoId !== undefined && shouldRefreshTodojsonDescription(existing.description, todojsonTodoId)) {
             update.description = todojsonDescription;
           }
-          if (updateChangesNothing(update, existing.stored)) unchanged++;
+          if (updateChangesNothing(update, existing.stored)) unchanged.add(existing.pmId);
           else await opts.client.update(existing.pmId, update);
           itemId = existing.pmId;
           existing.status = status;
@@ -2841,11 +2843,12 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
       const items = findTodoItems(known, opts.idPrefix, { id: name });
       return items.length === 1 ? items[0]!.pmId : undefined;
     };
-    await writeRelations(opts.dryRun ? undefined : opts.client, related, { rows: written, find },
+    const client: Pick<PmClient, "update"> = { update: (id, options) => { unchanged.delete(id); return opts.client.update(id, options); } };
+    await writeRelations(opts.dryRun ? undefined : client, related, { rows: written, find },
       ({ location }, what, why) => leaveOut(location, what, why));
   }
 
-  return { imported, skipped, updated, unchanged, dropped, leftOut, previews: opts.dryRun ? previews : undefined };
+  return { imported, skipped, updated, unchanged: unchanged.size, dropped, leftOut, previews: opts.dryRun ? previews : undefined };
 }
 
 // ---------------------------------------------------------------------------
@@ -3545,7 +3548,7 @@ export default defineExtension({
       // human scanning the terminal also sees it next to the import summary.
       if (droppedLines.length > 0) {
         console.error(
-          `Imported ${imported}${upsert ? `, updated ${updated}` : ""}, but DROPPED ${droppedLines.length} item(s) (see the 'dropped' field for file/line/reason).`,
+          `Imported ${imported}${upsert ? `, updated ${updatedPhrase(updated, unchanged)}` : ""}, but DROPPED ${droppedLines.length} item(s) (see the 'dropped' field for file/line/reason).`,
         );
       } else {
         const updPart = upsert ? `, updated ${updatedPhrase(updated, unchanged)}` : "";

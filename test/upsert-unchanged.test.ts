@@ -56,6 +56,25 @@ for (const format of ["markdown", "checkbox", "jsonl"]) test(`--upsert of an unc
   assert.equal((await deadline())?.slice(0, 10), "2027-05-02");
 });
 
+test("a day in a JSON Lines row is an edit of a deadline with a time", async (t) => {
+  const { file, items, save, load, shed } = await project(t);
+  await save("jsonl");
+  writeFileSync(file, readFileSync(file, "utf8").replace("2027-05-01T17:30:00.000Z", "2027-05-01"));
+  await load("jsonl");
+  assert.equal((await items()).find(({ id }) => id === shed)?.deadline, "2027-05-01T00:00:00.000Z");
+});
+
+test("an item that only gets another parent is not counted as up to date", async (t) => {
+  const { file, said, items, save, load, shed, roof, wall } = await project(t);
+  await save("jsonl");
+  const rows = readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { id: string; parent?: string });
+  writeFileSync(file, rows.map((row) => JSON.stringify(row.id === wall ? { ...row, parent: shed } : row)).join("\n"));
+  await load("jsonl");
+  const parents = new Map((await items()).map(({ id, parent }) => [id, parent]));
+  assert.deepEqual([parents.get(wall), parents.get(roof)], [shed, shed]);
+  assert.ok(said.some((line) => line.includes("updated 3 (2 already up to date)")), said.join("\n"));
+});
+
 test("an update changes nothing only when every option is known and its value is there already", () => {
   const item = { id: "demo-1", title: "Wall", type: "Issue", status: "open", priority: 1, tags: ["path", "garden"], sprint: "spring", todos_kv: { rec: "1w" }, todos_creation_date: "2027-01-01" } as PmItem;
   for (const update of [
@@ -67,6 +86,8 @@ test("an update changes nothing only when every option is known and its value is
     { unset: ["sprint"] }, { unset: ["goal"] }, { field: ["todos_kv={}"] }, { field: ["todos_source_id=x-1"] }, { body: "Text" },
   ]) assert.ok(!updateChangesNothing(update, item), JSON.stringify(update));
   const bare = { id: "demo-2", title: "Bare", status: "open" } as PmItem;
+  assert.ok(updateChangesNothing({ tags: "" }, bare));
+  assert.ok(!updateChangesNothing({ tags: "" }, item));
   assert.ok(!updateChangesNothing({ tags: "garden" }, bare));
   assert.ok(!updateChangesNothing({ addTags: ["garden"] }, bare));
   assert.ok(!updateChangesNothing({ type: "Task" }, bare));
