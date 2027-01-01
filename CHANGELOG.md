@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Importing an unchanged list with --upsert sets each deadline to midnight and updates every item ([pm-todos-upsert-unchanged](https://github.com/unbraind/pm-todos/blob/main/.agents/pm/issues/pm-todos-upsert-unchanged.toon))
+
 ## 2027.1.1 - 2027-01-01
 
 ### Fixed

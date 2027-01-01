@@ -2184,11 +2184,18 @@ function markOwnHeadings(source: string, todos: NormalizedTodo[]): NormalizedTod
   return todos.map((todo) => todo.section !== undefined && own.has(todo.section.toLowerCase()) ? { ...todo, ownHeading: true } : todo);
 }
 
+/** The number of updated items for a message, and how many of them already had everything that their line says. */
+function updatedPhrase(updated: number, unchanged: number): string {
+  return unchanged > 0 ? `${updated} (${unchanged} already up to date)` : String(updated);
+}
+
 interface TodoImportResult {
   imported: number;
   skipped: number;
   /** Number of existing items updated in place (zero when --upsert is absent). */
   updated: number;
+  /** Number of them that needed no write, because they had everything that their line says. */
+  unchanged: number;
   previews?: Array<Record<string, unknown>>;
   /**
    * Every source line whose pm create/update FAILED, with the file, line,
@@ -2238,6 +2245,38 @@ export interface ExistingTodoItem {
   /** When the item was created here, and at its source if an import brought it. */
   createdAt?: string;
   sourceCreatedAt?: string;
+  /** The item as the tracker has it, to see whether an update would change it. */
+  stored?: PmItem;
+}
+
+/** Fields that an update carries in the form in which the item stores them. */
+const PLAIN_FIELDS = ["title", "description", "priority", "assignee", "sprint"] as const;
+/** Fields that `unset` can name and that the complete list of items always carries. */
+const CLEARABLE_FIELDS = new Set(["assignee", "deadline", "sprint", "todos_kv", "todos_todotxt", "todos_creation_date", "todos_completion_date"]);
+
+/**
+ * Whether an update would leave an item as it is, so that importing an unchanged list does not go through every item.
+ * An option that is not known here, or a value in another form, counts as a change and goes to pm.
+ *
+ * @param update - The options of the update.
+ * @param item - The item as the tracker has it. Without it nothing is known, so the update counts as a change.
+ */
+export function updateChangesNothing(update: PmUpdateActionOptions, item: PmItem | undefined): boolean {
+  if (item === undefined) return false;
+  const stored = item as unknown as Record<string, unknown>;
+  /** The form in which `field` takes the value of a custom field. */
+  const text = (value: unknown) => value === undefined ? undefined : typeof value === "string" ? value : JSON.stringify(value);
+  const known: Partial<Record<keyof PmUpdateActionOptions, (value: unknown) => boolean>> = {
+    type: (value) => String(value).toLowerCase() === item.type?.toLowerCase(),
+    tags: (value) => JSON.stringify(String(value).split(",").filter(Boolean).sort()) === JSON.stringify([...item.tags ?? []].sort()),
+    addTags: (value) => (value as string[]).every((tag) => item.tags?.includes(tag)),
+    unset: (value) => (value as string[]).every((field) => CLEARABLE_FIELDS.has(field) && stored[field] === undefined),
+    field: (value) => (value as string[]).every((entry) => text(stored[entry.slice(0, entry.indexOf("="))]) === entry.slice(entry.indexOf("=") + 1)),
+  };
+  for (const field of PLAIN_FIELDS) known[field] = (value) => String(value) === String(stored[field] ?? "");
+  // pm stores a day as its midnight in UTC. Any other form is compared as it is.
+  known.deadline = (value) => String(value).replace(/^\d{4}-\d{2}-\d{2}$/, "$&T00:00:00.000Z") === item.deadline;
+  return Object.entries(update).every(([option, value]) => value === undefined || known[option as keyof PmUpdateActionOptions]?.(value) === true);
 }
 
 /**
@@ -2289,6 +2328,7 @@ export function buildExistingTodoIndex(items: PmItem[]): {
       details: item.details,
       createdAt: item.created_at,
       sourceCreatedAt: item.todos_source_created_at,
+      stored: item,
     };
     byId.set(item.id, entry);
     const source = item.details?.source_id;
@@ -2495,6 +2535,9 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
   let imported = 0;
   let skipped = 0;
   let updated = 0;
+  // Items without a write by the place of their row, and the rows of which the tracker did not take everything.
+  const unchanged = new Map<string, string>();
+  const incomplete = new Set<string>();
   const previews: Array<Record<string, unknown>> = [];
   // Every source line whose pm create/update failed. A non-empty array is the
   // signal that the import was partial and the tracker/file now disagree; the
@@ -2515,6 +2558,7 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
     const line = `${location}: ${what} was not written: ${reason}`;
     console.error(line);
     leftOut.push(line);
+    incomplete.add(location);
   };
   // The item of each id in the files, and the rows whose relations follow once every row has its item.
   const written = new Map<string, string>();
@@ -2696,7 +2740,10 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
             const added = tags.filter((tag) => !todo.tags.includes(tag) || opts.extraTags.includes(tag));
             if (added.length > 0) update.addTags = added;
           } else if (tags.length > 0 || todo.withoutTags || (opts.format === "todotxt" && opts.todoTxtMapping === "fidelity")) update.tags = tags.join(",");
-          if (todo.deadline) update.deadline = todo.deadline;
+          // A list names the day only. When it is the day that the export writes for the item, the item keeps its time.
+          // JSON Lines have the time as well, so a day without one is an edit there.
+          const sameDay = opts.format !== "jsonl" && todo.deadline === normalizeDeadlineDate(existing.stored?.deadline);
+          if (todo.deadline && !sameDay) update.deadline = todo.deadline;
           if (opts.format === "jsonl") {
             if (todo.description !== undefined) update.description = todo.description;
             if (todo.assignee) update.assignee = todo.assignee;
@@ -2733,7 +2780,8 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
           if (todojsonTodoId !== undefined && shouldRefreshTodojsonDescription(existing.description, todojsonTodoId)) {
             update.description = todojsonDescription;
           }
-          await opts.client.update(existing.pmId, update);
+          if (updateChangesNothing(update, existing.stored)) unchanged.set(location, existing.pmId);
+          else await opts.client.update(existing.pmId, update);
           itemId = existing.pmId;
           existing.status = status;
           existing.title = title;
@@ -2800,11 +2848,15 @@ async function runTodoImport(opts: TodoImportOptions): Promise<TodoImportResult>
       const items = findTodoItems(known, opts.idPrefix, { id: name });
       return items.length === 1 ? items[0]!.pmId : undefined;
     };
-    await writeRelations(opts.dryRun ? undefined : opts.client, related, { rows: written, find },
+    const client: Pick<PmClient, "update"> = { update: (id, options) => {
+      for (const [place, item] of unchanged) if (item === id) unchanged.delete(place);
+      return opts.client.update(id, options);
+    } };
+    await writeRelations(opts.dryRun ? undefined : client, related, { rows: written, find },
       ({ location }, what, why) => leaveOut(location, what, why));
   }
 
-  return { imported, skipped, updated, dropped, leftOut, previews: opts.dryRun ? previews : undefined };
+  return { imported, skipped, updated, unchanged: [...unchanged.keys()].filter((place) => !incomplete.has(place)).length, dropped, leftOut, previews: opts.dryRun ? previews : undefined };
 }
 
 // ---------------------------------------------------------------------------
@@ -3425,7 +3477,7 @@ export default defineExtension({
           console.error(`sync: imported ${importResult.imported} item(s); cleared ${filePath} because no items remain.`);
         } else {
           console.error(
-            `sync: imported ${importResult.imported}, updated ${importResult.updated}, skipped ${importResult.skipped}; wrote ${exportCount} item(s) back to ${filePath}.`
+            `sync: imported ${importResult.imported}, updated ${updatedPhrase(importResult.updated, importResult.unchanged)}, skipped ${importResult.skipped}; wrote ${exportCount} item(s) back to ${filePath}.`
           );
         }
         return result;
@@ -3472,7 +3524,7 @@ export default defineExtension({
       // with a clear error and leaves the store untouched.
       preflightValidateImportFiles(files, format);
 
-      const { imported, skipped, updated, previews, dropped, leftOut } = await runTodoImport({
+      const { imported, skipped, updated, unchanged, previews, dropped, leftOut } = await runTodoImport({
         ...await todoRuntime(ctx),
         files,
         ...itemOptions,
@@ -3504,10 +3556,10 @@ export default defineExtension({
       // human scanning the terminal also sees it next to the import summary.
       if (droppedLines.length > 0) {
         console.error(
-          `Imported ${imported}${upsert ? `, updated ${updated}` : ""}, but DROPPED ${droppedLines.length} item(s) (see the 'dropped' field for file/line/reason).`,
+          `Imported ${imported}${upsert ? `, updated ${updatedPhrase(updated, unchanged)}` : ""}, but DROPPED ${droppedLines.length} item(s) (see the 'dropped' field for file/line/reason).`,
         );
       } else {
-        const updPart = upsert ? `, updated ${updated}` : "";
+        const updPart = upsert ? `, updated ${updatedPhrase(updated, unchanged)}` : "";
         console.error(`Imported ${imported}${updPart} TODO item(s), skipped ${skipped}.`);
       }
       const base = { ...(upsert ? { imported, updated, skipped } : { imported, skipped }), ...(leftOut.length > 0 ? { left_out: leftOut } : {}) };

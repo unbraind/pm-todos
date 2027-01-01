@@ -124,6 +124,11 @@ also applies to dry-run. Plain imports without upsert still create every row.
 
 The demo edits one title after exporting the list with item IDs.
 
+An item that already has everything its line says is not written, so its history and
+its `updated_at` stay as they are. The message of an import or a sync counts these items
+as already up to date. Markdown, todo.txt and the other text lists carry only the day of
+a deadline; when the line has the day of the item, the item keeps its time.
+
 ```bash
 pm todos export --metadata --output TODO.md
 node -e 'const fs = require("node:fs"); fs.writeFileSync("TODO.md", fs.readFileSync("TODO.md", "utf8").replace("Draft release notes", "Review release notes"))'

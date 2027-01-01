@@ -1,0 +1,25 @@
+id: pm-todos-upsert-unchanged
+title: Importing an unchanged list with --upsert sets each deadline to midnight and updates every item
+description: "Lists name the day of a deadline only. An import with --upsert, and so each sync, writes that day back, and an item whose deadline has a time gets midnight. Every line also goes through a full update, also when nothing differs: 3,688 items did not finish in 90 seconds."
+type: Issue
+status: closed
+priority: 1
+tags: []
+created_at: "2027-01-01T21:27:23.394Z"
+updated_at: "2027-01-01T21:44:21.018Z"
+closed_at: "2027-01-01T21:27:29.158Z"
+completed_at: "2027-01-01T21:27:29.158Z"
+author: claude-orchestrator
+acceptance_criteria: An import or a sync of an unchanged list changes no item. A line with another day changes the deadline. A line that differs in one field is one update. The structured result stays the same.
+repro_steps: "Create a task with the deadline 2027-05-01T17:30:00Z, run pm todos export --output TODO.md and pm todos import TODO.md --upsert, and read the deadline."
+resolution: "An update is sent only when it would change the item, and a line of a format that names only the day keeps the time of the deadline. In JSON Lines, which have the time, a day is an edit. The message says how many items were up to date, without those that get another parent or blocker; the structured result is unchanged."
+expected_result: No write for a line that changes nothing.
+actual_result: "No update for an unchanged list, and one update for one edited line."
+files[3]{path,scope}:
+  index.ts,project
+  README.md,project
+  test/upsert-unchanged.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test test/upsert-unchanged.test.ts,project,claude-orchestrator,"2027-01-01T21:27:28.238Z",local_mutation,fix/upsert-unchanged
+close_reason: "With 3,688 items an import of the unchanged list takes 2.9 seconds and a sync 3.7, and no item file changes. The published version was stopped after 90 seconds; 564 of these items have a deadline with a time, which it sets to midnight. Four new tests cover Markdown, checkbox and JSON Lines lists and the comparison. 433 tests about imports, syncs and deadlines pass."
+body: ""
