@@ -2401,6 +2401,11 @@ function supplementalCompleteListFindings(record: Record<string, unknown>): stri
 
 /** Decode only a complete, unbounded `pm list --all` envelope. */
 export function readItemsFromListAll(parsed: unknown, usedFor = "the TODO operation"): PmItem[] {
+  return projectCompleteTodoItems(parsed, usedFor, true);
+}
+
+/** Certify every row and project rich details only for consumers that use them. */
+function projectCompleteTodoItems(parsed: unknown, usedFor: string, includeDetails: boolean): PmItem[] {
   const record = isRecord(parsed) ? parsed : undefined;
   const sdkFindings = inspectCompleteListResult(parsed).findings.map((finding) => `${finding.code}: ${finding.message}`);
   const findings = record === undefined ? sdkFindings : [...sdkFindings, ...supplementalCompleteListFindings(record)];
@@ -2438,8 +2443,10 @@ export function readItemsFromListAll(parsed: unknown, usedFor = "the TODO operat
       }
       if (isRecord(item[field])) row[field] = item[field] as Record<string, string>;
     }
-    const details = readItemDetails(item);
-    if (details) row.details = details;
+    if (includeDetails) {
+      const details = readItemDetails(item);
+      if (details) row.details = details;
+    }
     rows.push(row);
   }
   return rows;
@@ -2451,8 +2458,8 @@ export function assertListAllComplete(envelope: unknown, usedFor: string): void 
 }
 
 /** Fetch current workspace items for either upsert indexing or TODO export. */
-async function readCompletePmItems(client: PmClient, usedFor: string): Promise<PmItem[]> {
-  return readItemsFromListAll(await client.listAllComplete({ includeBody: true }), usedFor);
+async function readCompletePmItems(client: PmClient, usedFor: string, includeDetails = true): Promise<PmItem[]> {
+  return projectCompleteTodoItems(await client.listAllComplete({ includeBody: true }), usedFor, includeDetails);
 }
 
 /**
@@ -2864,7 +2871,7 @@ export function applyExportOrder(
 
 /** Fetch + filter proven-complete pm items via canonical `pm list --all`. */
 async function fetchPmItems(opts: TodoExportOptions): Promise<PmItem[]> {
-  let items = await readCompletePmItems(opts.client, "the TODO export");
+  let items = await readCompletePmItems(opts.client, "the TODO export", opts.format === "jsonl");
   if (opts.statusFilter) items = items.filter((i) => i.status === opts.statusFilter);
   const typeFilter = canonicalTodoType(opts.typeFilter, opts.itemTypes);
   if (typeFilter) items = items.filter((i) => canonicalTodoType(i.type, opts.itemTypes) === typeFilter);

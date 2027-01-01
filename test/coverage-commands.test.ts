@@ -651,6 +651,25 @@ test("todos export returns markdown by default", async () => {
   assert.match(res.markdown, /# TODO/);
 });
 
+test("todos export projects rich details only for JSON Lines", async t => {
+  const rows = Array.from({ length: 12 }, (_, index) => ({ title: `Fixture ${index}`, status: "open", body: `Full detail ${index}` }));
+  const file = tempFile("detail-fixture.jsonl", rows.map(row => JSON.stringify(row)).join("\n"));
+  await harness.runImporter({ importer: "todos", args: [file], options: { format: "jsonl", upsert: true }, pmRoot: tracker });
+
+  const entries = t.mock.method(Object, "entries");
+  /** Count assembled rich item records while keeping the real SDK read and validation. */
+  const projections = () => entries.mock.calls.filter(({ arguments: [value] }) =>
+    Object.hasOwn(value, "fields") && (value as { body?: string }).body?.includes("Full detail ")).length;
+  const markdown = await harness.runExporter({ exporter: "todos", options: { metadata: true }, pmRoot: tracker });
+  assert.equal((markdown.result as { exported: number }).exported, rows.length);
+  assert.equal(projections(), 0);
+
+  const jsonl = await harness.runExporter({ exporter: "todos", options: { format: "jsonl" }, pmRoot: tracker });
+  const bodies = (jsonl.result as { markdown: string }).markdown.trim().split("\n").map(line => JSON.parse(line).body.trim());
+  assert.deepEqual(bodies.sort(), rows.map(row => row.body).sort());
+  assert.equal(projections(), rows.length);
+});
+
 test("todos export with --format jsonl/todotxt/tasklist/todojson/checkbox", async () => {
   runPm(["--pm-path", tracker, "create", "--title", "Task", "--type", "Task", "--status", "open", "--priority", "1", "--json"]);
 

@@ -1,0 +1,21 @@
+id: pm-todos-6bko
+title: Profile metadata export on large trackers
+description: Measure the README metadata export and isolate package work while retaining exact output and complete reads.
+type: Issue
+status: in_progress
+priority: 2
+tags: []
+created_at: "2027-01-01T20:46:05.649Z"
+updated_at: "2027-01-01T20:51:25.762Z"
+author: codex-agent
+comments[2]{created_at,author,text}:
+  "2027-01-01T20:47:56.158Z",codex-agent,"Warm CPU profiling attributes about 0.45 sampled seconds to constructing JSONL details for every item during Markdown export. Preserve the complete SDK read and all receipt checks, and project rich details only when the export format uses them. The largest cold cost is in the host complete read."
+  "2027-01-01T20:51:24.207Z",codex-agent,"Warmed metadata export improved from 5.41 to 4.27 seconds. Native cold complete body reads took 18.10 seconds and the unbounded CLI refusal is unchanged. The real SDK regression fails main with 12 unused projections and passes with zero for Markdown. JSON Lines exercises rich projection and retains all 12 bodies, the complete envelope exercises absent details, and upsert exercises the default rich read. Paired packed stdout, stderr, status, export files and dry-run sync results match on both trackers. Focused tests and project gates passed."
+files[2]{path,scope}:
+  index.ts,project
+  test/coverage-commands.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  "npm run build && node --test --experimental-test-coverage --test-coverage-include=index.ts --test-name-pattern=\"todos export|canonical envelope|receipt gaps|malformed corpus\" test/coverage-commands.test.ts test/list-all-completeness.test.ts",project,codex-agent,"2027-01-01T20:48:38.594Z",local_mutation,fix/large-trackers
+docs[1]{path,scope}:
+  README.md,project
+body: ""
